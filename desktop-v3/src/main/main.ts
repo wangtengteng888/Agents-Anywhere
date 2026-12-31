@@ -36,6 +36,7 @@ import { chmodSync, readFileSync, statSync } from "node:fs";
 import fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { readPolicy, startupMenu } from "./agent-startup.js";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -84,6 +85,8 @@ import {
   proxyRequest,
   serveStatic,
 } from "./app-protocol.js";
+import { pairedRemaining, watchPairedSession } from "./paired-session.js";
+import { pairedLaunchDigest, prepareQueueRecovery } from "./queue-recovery.js";
 import { ConnectorSupervisor } from "./connector-supervisor.js";
 import { getDesktopChannelProfile, resolveDesktopChannel } from "./channel.js";
 import {
@@ -573,6 +576,7 @@ function createWindow(options?: { deferAppLoad?: boolean }): BrowserWindow {
   const revealWindowOnce = (): void => {
     if (revealed || win.isDestroyed() || quitting) return;
     revealed = true;
+    if (pairedQueueDigest && hasSilentLaunchArg(process.argv)) return;
     if (initialBounds.maximized) win.maximize();
     win.show();
     splashOverlay?.syncBounds();
@@ -1018,6 +1022,9 @@ function refreshTray(state?: DesktopStateSnapshot, force = false): void {
         click: () => showWindow(),
       },
       updateMenuItem({ withIcon: true }),
+      ...(process.platform === "win32" ? [startupMenu(app.getPath("userData"), tr,
+        () => refreshTray(undefined, true),
+        () => dialog.showErrorBox(APP_NAME, tr("无法保存助手启动方式", "Could not save agent startup settings")))] : []),
       { type: "separator" },
       {
         ...trayMenuIcon(active ? "check-circle" : "info", { enabled: false }),
@@ -1467,6 +1474,8 @@ function installIpc(): void {
   handleIpc(IPC.clipboardReadText, () => clipboard.readText());
   handleIpc(IPC.deepLinkConsumePending, () => {
     rendererReadyForDeepLinks = true;
+    if (pairedQueueDigest && mainWindow && isAppUrl(mainWindow.webContents.getURL()))
+      console.log("AA37 hydrated desktop", mainWindow.isVisible() ? "visible" : "hidden");
     // Allow one hydrated frame to paint before smoothly cross-fading the cold-start Wordmark Splash away.
     splashOverlay?.dismiss(40);
     return pendingDeepLinks.splice(0, pendingDeepLinks.length);
@@ -1814,12 +1823,31 @@ async function recordDesktopInstallation(): Promise<void> {
 
 // Configure channel-specific appName and userData BEFORE requestSingleInstanceLock() so
 // Stable and Alpha (including `yarn dev` vs `yarn dev --alpha`) own separate SingletonLocks.
+// A candidate build must never fall back to an ordinary stock startup.
+let pairedQueueDigest: string | undefined;
+let launchRejected = false;
+try {
+  pairedQueueDigest = pairedLaunchDigest(process.argv,app.isPackaged,DESKTOP_CHANNEL);
+  // AA37 can run normally. The paired queue is enabled only when an explicit pin is supplied.
+  if (pairedQueueDigest) {
+    const dir=resolveConnectorDataDir(process.env,DESKTOP_CHANNEL);
+    const entry=resolveConnectorEntry({isPackaged:app.isPackaged,resourcesPath:process.resourcesPath,appRoot:app.getAppPath()});
+    const preflight={...process.env};
+    prepareQueueRecovery(dir,entry,process.execPath,preflight,pairedQueueDigest);
+    if (preflight.AA_WINDOWS_PAIRED_SHA256!==pairedQueueDigest || pairedRemaining(dir,pairedQueueDigest)===0) throw Error();
+  }
+} catch {
+  launchRejected = true;
+  console.error("AA37: paired startup parameters or package verification failed. No connector started.");
+}
 app.setName(APP_NAME);
 if (!app.isPackaged || DESKTOP_CHANNEL === "alpha") {
   app.setPath("userData", path.join(app.getPath("appData"), APP_NAME));
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (launchRejected) {
+  app.exit(2);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   if (
@@ -1833,11 +1861,11 @@ if (!app.requestSingleInstanceLock()) {
   if (process.platform === "win32") {
     app.setAppUserModelId(APP_USER_MODEL_ID);
   }
-  if (process.defaultApp && process.argv[1]) {
+  if (!pairedQueueDigest && process.defaultApp && process.argv[1]) {
     const protocolArgs = [path.resolve(process.argv[1])];
     if (DESKTOP_CHANNEL === "alpha") protocolArgs.push("--alpha");
     app.setAsDefaultProtocolClient(ACTIVE_DEEP_LINK_SCHEME, process.execPath, protocolArgs);
-  } else {
+  } else if (!pairedQueueDigest) {
     app.setAsDefaultProtocolClient(ACTIVE_DEEP_LINK_SCHEME);
   }
 
@@ -1857,7 +1885,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
-    void recordDesktopInstallation();
+    if (!pairedQueueDigest) void recordDesktopInstallation();
     const config = readConfig();
     builtInDefaultControlUrl = config.defaultControlUrl;
     settings = new SettingsStore(path.join(app.getPath("userData"), "desktop-settings.json"), {
@@ -1977,6 +2005,7 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     supervisor = new ConnectorSupervisor({
+      pairedQueueDigest,
       entry: resolveConnectorEntry({
         isPackaged: app.isPackaged,
         resourcesPath: process.resourcesPath,
@@ -2007,6 +2036,7 @@ if (!app.requestSingleInstanceLock()) {
         return {
           ...safeShellEnv,
           AA_CHANNEL: DESKTOP_CHANNEL,
+          ...(process.platform === "win32" ? { AA36_STARTUP: JSON.stringify(readPolicy(app.getPath("userData"))) } : {}),
           ...(DESKTOP_CHANNEL === "alpha" && !safeShellEnv.AA_LOCAL_MCP_PORT?.trim()
             ? { AA_LOCAL_MCP_PORT: String(CHANNEL_PROFILE.defaultLocalMcpPort) }
             : {}),
@@ -2029,7 +2059,7 @@ if (!app.requestSingleInstanceLock()) {
       },
       getHostUpdateState: () => (updates ? toDeviceRemoteUpdateState(updates.getState()) : null),
       onHostUpdateCommand: (cmd) => {
-        if (!updates) return;
+        if (!updates || pairedQueueDigest) return;
         if (cmd.action === "check") {
           void updates.check({ manual: true, silent: true });
         } else if (cmd.action === "start") {
@@ -2065,7 +2095,7 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     const buildInfo = INITIAL_BUILD_INFO;
-    const autoUpdaterAdapter = app.isPackaged
+    const autoUpdaterAdapter = app.isPackaged && !pairedQueueDigest
       ? await createElectronAutoUpdaterAdapter().catch(() => null)
       : null;
     if (quitting) return;
@@ -2158,7 +2188,7 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     if (mainWindow && !mainWindow.isDestroyed()) {
       loadMainWindowApp(mainWindow);
-    } else if (!startSilently) {
+    } else if (!startSilently || pairedQueueDigest) {
       if (process.platform === "darwin") {
         app.setActivationPolicy?.("regular");
         if (!app.isPackaged) {
@@ -2167,8 +2197,21 @@ if (!app.requestSingleInstanceLock()) {
       }
       mainWindow = createWindow();
     }
-    void supervisor.start();
-    updates.startBackgroundSchedule();
+    if (pairedQueueDigest) {
+      const stopWatch = watchPairedSession(supervisor.dataDir, pairedQueueDigest, app.getPath("userData"),
+        () => quitFlow.requestQuit({confirm:false}), msg => console.log("AA37", msg));
+      app.once("will-quit", stopWatch);
+      const state = await supervisor.start();
+      if (state.ownership !== "managed") {
+        console.error("AA37 managed startup refused");
+        await quitFlow.requestQuit({confirm:false});
+        return;
+      }
+      console.log("AA37 managed connector", state.status?.pid);
+    } else {
+      void supervisor.start();
+      updates.startBackgroundSchedule();
+    }
   });
 
   quitFlow = new QuitFlowController({

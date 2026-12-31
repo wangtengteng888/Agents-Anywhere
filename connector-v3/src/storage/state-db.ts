@@ -657,11 +657,16 @@ export class StateDb {
 
   // --- KV / Global settings ---
 
-  getKv<T>(key: string): T | null {
+  getKv<T>(key: string, mode?: "strict"): T | null {
     const row = this.db.prepare("SELECT value_json FROM kv WHERE key = ?").get(key) as
       | SqlRow
       | undefined;
     if (!row) return null;
+    // Queue receipts must distinguish corrupted JSON from an absent entry.
+    if (mode === "strict") {
+      if (typeof row.value_json !== "string") throw Error("Unreadable state entry");
+      return JSON.parse(row.value_json) as T | null;
+    }
     return parseNullableJson<T>(row.value_json);
   }
 

@@ -22,6 +22,7 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Mesh, Router } from "meshcall";
+import { prepareQueueRecovery, QueueRecoveryBlocked, recoveryThread, requireSafeAttachment } from "./queue-recovery.js";
 
 import {
   LocalAdminClient,
@@ -124,6 +125,7 @@ export interface ConnectorSupervisorOptions {
   expectedVersion?: string;
   /** Extra CLI arguments appended to `serve --rpc --shutdown-on-stdin-close`. */
   extraServeArgs?: string[];
+  pairedQueueDigest?: string;
   /** Automatically respawn crashed managed child with exponential backoff (default true). */
   autoRestart?: boolean;
   /** Invoked when a live incompatible Connector or wedged lock requires user decision. */
@@ -397,7 +399,17 @@ export class ConnectorSupervisor extends EventEmitter {
     try {
       const attachedOrConflicted = await this.#tryAttachExisting(generation);
       if (attachedOrConflicted || this.#stopping || generation !== this.#generation) return;
-      await this.#spawnManaged(generation);
+      const env = this.#childEnv();
+      try {
+        await this.#spawnManaged(generation, env);
+      } catch (err) {
+        // Never retry a failed guarded launch as an ordinary launch.
+        if (this.options.pairedQueueDigest !== undefined)
+          throw new QueueRecoveryBlocked("原配对验证未启动，已停止重试");
+        if (env.AA_WINDOWS_RECOVERY_THREAD)
+          throw new QueueRecoveryBlocked("只读恢复未完成，请核实原消息状态");
+        throw err;
+      }
     } catch (err) {
       if (this.#stopping || generation !== this.#generation) return;
       const child = this.#child;
@@ -406,6 +418,7 @@ export class ConnectorSupervisor extends EventEmitter {
       this.#lastError = err instanceof Error ? err.message : String(err);
       this.#emitState();
       if (child) await this.#terminateChild(child);
+      if (err instanceof QueueRecoveryBlocked) return;
       this.#scheduleBackoffRestart(generation);
     }
   }
@@ -417,6 +430,7 @@ export class ConnectorSupervisor extends EventEmitter {
     if (!probed) return false;
     if (this.#stopping || generation !== this.#generation) return true;
 
+    requireSafeAttachment(this.dataDir,this.options.pairedQueueDigest);
     if (!isCompatibleConnectorVersion(probed.connector_version, this.expectedVersion)) {
       const conflict: DesktopConflictInfo = {
         kind: "incompatible_version",
@@ -447,6 +461,7 @@ export class ConnectorSupervisor extends EventEmitter {
       if (this.#stopping || generation !== this.#generation) return true;
       tun = await admin.open_local_tunnel(undefined, LOCAL_TUNNEL_TTL_SECONDS, "desktop");
       if (this.#stopping || generation !== this.#generation) return true;
+      requireSafeAttachment(this.dataDir,this.options.pairedQueueDigest);
       this.#adminMesh = mesh;
       this.#localAdmin = admin;
     } finally {
@@ -479,10 +494,11 @@ export class ConnectorSupervisor extends EventEmitter {
     const env: NodeJS.ProcessEnv = { ...this.options.env() };
     env.ELECTRON_RUN_AS_NODE = "1";
     env.AA_CONNECTOR_DATA_DIR = this.dataDir;
+    prepareQueueRecovery(this.dataDir, this.options.entry, this.options.execPath, env, this.options.pairedQueueDigest);
     return env;
   }
 
-  async #spawnManaged(generation: number): Promise<void> {
+  async #spawnManaged(generation: number, env: NodeJS.ProcessEnv): Promise<void> {
     const args = [
       this.options.entry,
       "serve",
@@ -490,11 +506,13 @@ export class ConnectorSupervisor extends EventEmitter {
       "--shutdown-on-stdin-close",
       "--data-dir",
       this.dataDir,
-      ...(this.options.extraServeArgs ?? []),
+      ...(this.options.pairedQueueDigest !== undefined
+         ? ["--host","127.0.0.1","--port","0","--mcp-port","0"]
+         : this.options.extraServeArgs ?? []),
     ];
 
     const child = spawn(this.options.execPath, args, {
-      env: this.#childEnv(),
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -585,6 +603,8 @@ export class ConnectorSupervisor extends EventEmitter {
       }
       if (this.#stopping || generation !== this.#generation) return;
 
+      if (env.AA_WINDOWS_RECOVERY_THREAD || env.AA_WINDOWS_PAIRED_SHA256) throw err;
+
       // Race: an external Connector just started (exit code 4 = already_running) -> attach to it!
       if (e.exitCode === 4 || e.structured?.code === "already_running") {
         const attached = await this.#tryAttachExisting(generation);
@@ -636,6 +656,10 @@ export class ConnectorSupervisor extends EventEmitter {
         return;
       }
       if (this.#child !== child) throw new Error("Connector exited during startup");
+      if (env.AA_WINDOWS_RECOVERY_THREAD !== recoveryThread(this.dataDir) ||
+          ((env.AA_WINDOWS_RECOVERY_THREAD || env.AA_WINDOWS_PAIRED_SHA256) &&
+            (status.pid !== child.pid || path.relative(this.dataDir, status.data_dir) !== "")))
+        throw new QueueRecoveryBlocked("恢复期间队列或进程发生变化");
       this.#adminMesh = mesh;
       this.#localAdmin = admin;
     } finally {
@@ -979,6 +1003,7 @@ export class ConnectorSupervisor extends EventEmitter {
     return this.#exclusive(async () => {
       const conflict = this.#conflict;
       if (action === "replace" && conflict) {
+        requireSafeAttachment(this.dataDir,this.options.pairedQueueDigest);
         if (conflict.kind === "incompatible_version") {
           await this.#shutdownExistingForReplace();
         } else if (conflict.kind === "unresponsive_lock" && conflict.pid) {

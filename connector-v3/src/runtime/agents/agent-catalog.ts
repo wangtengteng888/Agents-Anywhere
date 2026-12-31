@@ -1,3 +1,4 @@
+import { resolveCodexStoreCommand } from "./codex-store.js";
 /**
  * The agents Agents Anywhere knows: their own program (whether it is there says whether the agent is installed), how
  * it is started (as an ACP agent, or a native AAP child) and how it is installed. The catalog itself is data only;
@@ -1059,7 +1060,8 @@ export async function scanAgents(options: ScanAgentsOptions): Promise<AgentScanE
     ...options.catalog.map(async (agent) => {
       const agentFolders = [...(agent.folders ?? []), ...managedToolsCatalogFolders(env)];
       const agentConfig = options.agentConfigs?.get(agent.id);
-      const overrideCmd = options.commandOverrides?.get(agent.id)?.trim() || agentConfig?.command?.trim() || undefined;
+      const configured = options.commandOverrides?.get(agent.id)?.trim() || agentConfig?.command?.trim() || undefined;
+      const overrideCmd = agent.native === "codex" && configured ? await resolveCodexStoreCommand(configured) : configured;
       const programsToProbe = overrideCmd
         ? [overrideCmd, ...agent.programs.filter((p) => p !== overrideCmd)]
         : agent.programs;

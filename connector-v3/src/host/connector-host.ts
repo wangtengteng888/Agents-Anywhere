@@ -203,6 +203,10 @@ export interface ConnectorHostOptions {
   defaultServerUrl?: string;
   deviceName?: string;
   agentHandlerFactory?: AgentHandlerFactory;
+  expectedQueueRecovery?: string;
+  desktopQueueSha?: string;
+  maintenancePin?: Buffer;
+  pairedQueue?: boolean;
   hubOptions?: Partial<MultiAgentAapHubOptions>;
   sasOptions?: Partial<SasPairingManagerOptions>;
   /** Presence heartbeats to `aa.v3.Control` (default on while online). */
@@ -362,6 +366,18 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
   #logStore!: LogStore;
   #sas!: SasPairingManager;
   #gate!: DeviceGate;
+  #queueEpoch = new AbortController();
+  #queueSignals = new WeakMap<AbortSignal, AbortSignal>();
+  #liveSignal(id: string) {
+    const signal = this.remoteConnected ? this.#gate.existingTunnelSignal(id) : undefined;
+    if (!signal || !this.options.desktopQueueSha) return signal;
+    let current = this.#queueSignals.get(signal);
+    if (!current) {
+      current = AbortSignal.any([signal, this.#queueEpoch.signal]);
+      this.#queueSignals.set(signal, current);
+    }
+    return current;
+  }
   #terminals!: TerminalManager;
   #previews!: PreviewManager;
   #agentConfig!: AgentConfigEngine;
@@ -607,6 +623,17 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
           timeoutMs: NOTIFY_PUSH_TIMEOUT_MS,
           log: (level, message) => this.#log(level, message),
         });
+        const { windowsTrial } = await import("./windows-desktop-queue.js");
+        if (this.options.desktopQueueSha && (this.hostMode !== "rpc" ||
+            this.options.agentHandlerFactory || this.options.hubOptions)) throw Error("Invalid queue host");
+        const trial = windowsTrial(this.#stateDb, this.dataDir, this.options.desktopQueueSha, this.options.maintenancePin, this.options.pairedQueue);
+        // Check again under connector.lock before a tunnel or writable hub is published.
+        if (this.options.expectedQueueRecovery !== undefined &&
+            trial?.quarantinedThread !== this.options.expectedQueueRecovery)
+          throw Error("AA_QUEUE: recovery binding changed");
+        if (trial) this.#log("info", trial.quarantinedThread
+          ? "Unresolved Windows queue submission: affected thread read-only"
+          : "Windows desktop queue guard enabled");
         this.#hub = new MultiAgentAapHub({
           stateDb: this.#stateDb,
           cacheDb: this.#cacheDb,
@@ -624,6 +651,8 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
           ...(this.#telemetry ? { telemetry: this.#telemetry } : {}),
           ...(this.options.agentHandlerFactory ? { handlerFactory: this.options.agentHandlerFactory } : {}),
           ...(this.options.hubOptions ?? {}),
+          ...(trial ? {codexWatchTrial: trial} : {}),
+          watchTunnel: id => this.#liveSignal(id),
         });
 
         this.#lanPeers = new LanPeerPool({
@@ -2396,6 +2425,11 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
   }
 
   async #disconnectRemoteInternal(): Promise<void> {
+    if (this.options.desktopQueueSha) {
+      this.#queueEpoch.abort();
+      this.#queueEpoch = new AbortController();
+      // Keep pre-disconnect keys mapped to their aborted combined signals.
+    }
     this.#remoteGeneration += 1;
     if (this.#remoteLinkMonitor) {
       clearInterval(this.#remoteLinkMonitor);

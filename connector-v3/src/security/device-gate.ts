@@ -391,6 +391,9 @@ export class DeviceGate {
     return controller;
   }
 
+  /** Observe an existing tunnel lifetime without creating a binding. */
+  existingTunnelSignal(id: string) { return this.tunnelControllers.get(id)?.signal; }
+
   private getOrCreateTunnelController(tunnelId: string): AbortController {
     let controller = this.tunnelControllers.get(tunnelId);
     if (!controller || controller.signal.aborted) {

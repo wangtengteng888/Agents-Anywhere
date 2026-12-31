@@ -1388,7 +1388,8 @@ export class AgentsService {
     try {
       const targets = agent_id ? [agent_id] : this.hub.enabledAgentIds();
       if (agent_id) this.requireKnown(agent_id);
-      await Promise.all(targets.filter((id) => this.hub.isEnabled(id)).map((id) => this.hub.ensureStarted(id).catch(() => undefined)));
+      await Promise.all(targets.filter((id) => this.hub.isEnabled(id) && this.hub.startsAutomatically(id))
+        .map((id) => this.hub.ensureStarted(id).catch(() => undefined)));
       return await this.hub.refreshSessions(agent_id ? { agentId: agent_id } : {});
     } catch (err) {
       throw toMeshError(err);

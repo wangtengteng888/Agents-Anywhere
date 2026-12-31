@@ -11,6 +11,8 @@
  */
 
 import { existsSync } from "node:fs";
+import { requirePairedLaunch } from "../host/paired-queue.js";
+import { drainForShutdown } from "../runtime/agents/queue-shutdown.js";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -106,6 +108,7 @@ import {
 } from "../runtime/agent-config/index.js";
 
 export interface CliIo {
+  aa23?: { pin: Buffer; sha: string; expectedPid: number };
   stdout?: Pick<Writable, "write">;
   stderr?: Pick<Writable, "write">;
   stdin?: Readable;
@@ -572,12 +575,15 @@ async function stopRunningInstance(
   dataDir: string,
   reason: string,
   waitMs: number,
+  expectedPid?: number,
 ): Promise<{ stopped: true; pid: number } | null> {
   const live = await connectLiveAdmin(dataDir);
+  if (!live && expectedPid !== undefined) throw Error("Expected connector offline");
   if (!live) return null;
   const pid = live.probe.pid;
   const nonce = live.probe.instance_nonce ?? live.discovery.instance_nonce;
   try {
+    if (expectedPid !== undefined && pid !== expectedPid) throw Error("Connector changed");
     await live.localAdmin.shutdown(reason);
   } finally {
     await live.close();
@@ -934,8 +940,50 @@ async function runServe(
   const serverOpt = lastVal(parsed, "server");
   const deviceNameOpt = lastVal(parsed, "device-name");
 
+  const paired = io.env.AA_WINDOWS_PAIRED_SHA256;
+  if (paired !== undefined) {
+    delete io.env.AA_WINDOWS_PAIRED_SHA256;
+    delete process.env.AA_WINDOWS_PAIRED_SHA256;
+    requirePairedLaunch(dataDir,paired,{
+      rpc:isRpc, shutdown:shutdownOnStdinClose, explicitDir:!!lastVal(parsed,"data-dir")?.trim(),
+      host:hostOpt,port:portOpt,mcpPort:mcpPortOpt,
+      conflict:replace || channel!=="release" || !!io.aa23 || !!io.hostOptions ||
+        serverOpt!==undefined || deviceNameOpt!==undefined ||
+        io.env.AA_WINDOWS_RECOVERY_THREAD!==undefined || io.env.AA_WINDOWS_QUEUE_SHA256!==undefined
+    });
+  }
+  const recovery = io.env.AA_WINDOWS_RECOVERY_THREAD;
+  if (recovery !== undefined) {
+    delete process.env.AA_WINDOWS_RECOVERY_THREAD;
+    delete io.env.AA_WINDOWS_RECOVERY_THREAD;
+    if (process.platform !== "win32" || !isRpc || !shutdownOnStdinClose || replace ||
+        !lastVal(parsed,"data-dir")?.trim() || io.aa23 || io.hostOptions ||
+        io.env.AA_WINDOWS_QUEUE_SHA256 !== undefined ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(recovery))
+      throw Error("Invalid desktop queue recovery");
+  }
+  const sha = io.env.AA_WINDOWS_QUEUE_SHA256;
+  if (sha !== undefined) {
+    delete io.env.AA_WINDOWS_QUEUE_SHA256;
+    delete process.env.AA_WINDOWS_QUEUE_SHA256;
+    if (process.platform !== "win32" || !isRpc || !lastVal(parsed,"data-dir")?.trim() ||
+        dataDir.toLowerCase() === resolveDataDir(undefined,io.env,{channel}).toLowerCase() ||
+        hostOpt !== "127.0.0.1" || portOpt !== 0 || mcpPortOpt !== 0 || replace ||
+        !/^[a-f0-9]{64}$/.test(sha)) throw Error("Invalid isolated Windows queue options");
+  }
+
+  const m = io.aa23;
+  if (m && (process.platform !== "win32" || !isRpc || !replace || !shutdownOnStdinClose ||
+      sha !== undefined || io.hostOptions || channel !== "release" || serverOpt || deviceNameOpt ||
+      !lastVal(parsed,"data-dir") || dataDir !== resolveDataDir(undefined, io.env,{channel}) ||
+      hostOpt !== "127.0.0.1" || portOpt !== 0 || mcpPortOpt !== 0 ||
+      !Number.isSafeInteger(m.expectedPid) || m.expectedPid < 1 ||
+      !/^[a-f0-9]{64}$/.test(m.sha) || !Buffer.isBuffer(m.pin) ||
+      (await import("node:crypto")).createHash("sha256").update(m.pin).digest("hex") !== m.sha ||
+      m.pin.length > 16384 || JSON.parse(m.pin.toString("utf8"))?.version !== 2))
+    throw Error("Invalid AA23 maintenance options");
   if (replace) {
-    await stopRunningInstance(dataDir, "cli_replace", 10_000);
+    await stopRunningInstance(dataDir, "cli_replace", 10_000, m?.expectedPid);
   }
 
   let resolveDone!: () => void;
@@ -945,11 +993,25 @@ async function runServe(
 
   let host: ConnectorHost | null = null;
   let stopping = false;
+  let unconfirmed = false;
   const triggerStop = () => {
     if (stopping) return;
     stopping = true;
-    void (host ? host.stop() : Promise.resolve())
-      .catch(() => undefined)
+    const stopAfterDrain = async () => {
+      if (!host) return;
+      // Same fence for maintenance expiry, manual handback and normal shutdown.
+      // An unknown receipt cannot be treated as success or retried on a timer.
+      if ((m || sha || paired) && host.hub) {
+        const result=await drainForShutdown(host.hub);
+        if(result==="unconfirmed") {
+          unconfirmed=true;
+          io.stderr.write("Pending desktop queue receipt retained. Restart with a quarantine-aware connector only.\n");
+        }
+      }
+      await host.stop();
+    };
+    void stopAfterDrain()
+      .catch(() => { if (m || sha || paired) unconfirmed=true; })
       .finally(() => resolveDone());
   };
 
@@ -958,6 +1020,10 @@ async function runServe(
     dataDir,
     channel,
     mode: isRpc ? "rpc" : "cli",
+    expectedQueueRecovery: recovery,
+    desktopQueueSha: m?.sha ?? sha ?? paired,
+    pairedQueue: paired !== undefined,
+    ...(m ? { maintenancePin: m.pin } : {}),
     ...(hostOpt !== undefined ? { host: hostOpt } : {}),
     ...(portOpt !== undefined ? { port: portOpt } : {}),
     ...(mcpPortOpt !== undefined ? { mcpPort: mcpPortOpt } : {}),
@@ -998,7 +1064,7 @@ async function runServe(
       triggerStop();
     }
     await done;
-    return EXIT_OK;
+    return unconfirmed ? EXIT_ERROR : EXIT_OK;
   } catch (err) {
     await host.stop().catch(() => undefined);
     const { exitCode, error } = formatErrorObject(err);

@@ -32,7 +32,7 @@ const CONNECTOR_ROOT =
 const CONNECTOR_CLI = path.join(CONNECTOR_ROOT, "dist", "src", "cli.js");
 const CONNECTOR_INDEX = path.join(CONNECTOR_ROOT, "dist", "src", "index.js");
 
-function makeTempDir(t: test.TestContext, prefix: string): string {
+function makeTempDir(t: import("node:test").TestContext, prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
@@ -66,7 +66,7 @@ function sasCommitBase64Url(deviceId: string, pairingId: string, clientPubB64: s
   return createHash("sha256").update(payload).digest("base64url");
 }
 
-async function startMockControlPlane(t: test.TestContext, cloudRouterUrl: string): Promise<{
+async function startMockControlPlane(t: import("node:test").TestContext, cloudRouterUrl: string): Promise<{
   baseUrl: string;
   requests: Array<{ method: string; path: string; body: Record<string, unknown> | undefined }>;
 }> {
@@ -163,7 +163,7 @@ async function startMockControlPlane(t: test.TestContext, cloudRouterUrl: string
 
 /** Spawns an external `ConnectorHost` subprocess (with optional custom version for conflict tests). */
 async function spawnExternalConnector(
-  t: test.TestContext,
+  t: import("node:test").TestContext,
   dataDir: string,
   version?: string,
 ): Promise<{ proc: ChildProcess; ready: { router_url: string; admin_token: string; pid: number } }> {

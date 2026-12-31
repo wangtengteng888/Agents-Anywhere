@@ -1,3 +1,4 @@
+import { renamedRows } from "./project-rename.js";
 /**
  * `MultiAgentAapHub`: one first-party AAP handler (`aap.v1.Agents` + `aap.v1.Sessions`) in front of every agent the
  * user enabled on this device.
@@ -59,6 +60,9 @@ import {
   type WatchEvent,
 } from "@anywhere-labs/aap";
 
+import { LocalQuestionView } from "./local-question-view.js";
+import { ownerView, sidebarSessions } from "./codex-sidebar.js";
+import { canLoadModels, loadChoice, modelDraft, modelOptions, parseLoad, rejectLoadField } from "./model-loader.js";
 import { getCurrentCaller, type CallerIdentity, type CallerRole } from "../../common/caller.js";
 import { TtlIdempotencyCache } from "../../common/idempotency-cache.js";
 import {
@@ -117,6 +121,9 @@ import {
   type ProbeBinary,
   type ProbeTool,
 } from "./agent-catalog.js";
+import { CodexWatchMonitor, type WatchTrial } from "./codex-watch-monitor.js";
+import { LabHandoff } from "./codex-handoff-lab.js";
+import { HANDOFF, HandoffPresence } from "./handoff-presence.js";
 import { AgentProcess, createDefaultAgentHandlerFactory, resolveAgyTransport, type AgentHandlerFactory, type AgentProcessStatus } from "./agent-process.js";
 import { CodexBridgeManager } from "./codex-bridge-manager.js";
 import { DSH_RECONNECT_BACKOFF_MS, probeDshBridgeInstallation } from "./dsh-bridge.js";
@@ -294,6 +301,10 @@ export interface MultiAgentAapHubOptions {
   ccSwitch?: CcSwitchStore;
   /** How agents are started (tests inject an adapter over in-memory streams). */
   handlerFactory?: AgentHandlerFactory;
+  /** Dedicated isolated test host only. Never enabled by a network request. */
+  codexHandoffTrial?: boolean;
+  codexWatchTrial?: WatchTrial;
+  watchTunnel?: (id: string) => AbortSignal | undefined;
   probeBinary?: ProbeBinary;
   probeTool?: ProbeTool;
   env?: NodeJS.ProcessEnv;
@@ -427,6 +438,13 @@ export class MultiAgentAapHub implements AapHandler {
   private readonly streamThrottleMs: number;
   private readonly dshReconnectBackoffMs: readonly number[];
 
+  private readonly handoff?: HandoffPresence;
+  private readonly questionView: LocalQuestionView;
+  private display(s: Session, caller?: CallerIdentity) {
+    return ownerView(caller) ? this.questionView.summary(s) : s;
+  }
+  private readonly monitor?: CodexWatchMonitor;
+  beginQueueDrain() { return this.monitor?.queue?.beginDrain() ?? true; }
   private readonly runtimes = new Map<string, AgentRuntime>();
   private readonly agentsBus = new Bus<AgentsWatchEvent>();
   private readonly sessionsBus = new Bus<SessionsBusEvent>();
@@ -472,6 +490,7 @@ export class MultiAgentAapHub implements AapHandler {
     this.stateDb = options.stateDb;
     this.cacheDb = options.cacheDb;
     this.dataDir = options.dataDir ? normalizeProjectCwd(options.dataDir) : path.dirname(options.stateDb.dbPath);
+    this.questionView=new LocalQuestionView(this.dataDir);
     this.logStore = options.logStore;
     this.catalog = options.catalog ?? AGENT_CATALOG;
     this.agentConfig = options.agentConfig;
@@ -482,12 +501,26 @@ export class MultiAgentAapHub implements AapHandler {
         stateDb: options.stateDb,
         log: (level, message, fields) => this.log(level, message, fields),
       });
+    if (options.codexWatchTrial) {
+      if (options.codexHandoffTrial) throw new Error("Select only one isolated trial");
+      this.monitor = new CodexWatchMonitor(options.codexWatchTrial, options.stateDb,
+        options.watchTunnel ?? (() => undefined));
+    }
+    if (options.codexHandoffTrial) this.handoff = new HandoffPresence(options.stateDb);
     this.factory = options.handlerFactory ?? createDefaultAgentHandlerFactory({
       forkParent: (agentId, childId) => this.stateDb.getNativeForkParent(agentId, childId),
       hasInteractionReceipt: (agentId, childId, id) =>
         this.overlayOf(this.composite(agentId, childId)).resolvedInteractions.has(id),
       shouldAutoTitle: (agentId, childId) =>
         this.effectiveAutoTitle(agentId) === true && this.stateDb.canAutoTitleSession(this.composite(agentId, childId)),
+      ...(this.handoff || options.codexWatchTrial?.mode === "release" ? { codexHandoffLab: {
+        persistentOnly: !!this.monitor,
+        queueOnlyThread: options.codexWatchTrial?.desktopQueue?.thread ?? options.codexWatchTrial?.quarantinedThread,
+        queueHome: options.codexWatchTrial?.desktopQueue?.home,
+        queueExecutable: options.codexWatchTrial?.desktopQueue?.executable,
+        activity: (id: string) => this.monitor?.activity(this.composite("codex", id)),
+        safe: (id: string) => (this.monitor ?? this.handoff)?.allowed(this.composite("codex", id)) === true,
+      } } : {}),
       codexBridgeManager: this.codexBridgeManager,
     });
     this.probeBinary = options.probeBinary;
@@ -540,7 +573,7 @@ export class MultiAgentAapHub implements AapHandler {
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Start every enabled (and installed, or custom-configured) agent in the background and the timers. */
+  /** Start enabled agents configured for automatic startup, then run the timers. */
   start(): void {
     if (this.started || this.disposed) return;
     this.started = true;
@@ -568,7 +601,7 @@ export class MultiAgentAapHub implements AapHandler {
   }
 
   private async startEnabledOnBoot(): Promise<void> {
-    const enabledIds = this.enabledAgentIds();
+    const enabledIds = this.enabledAgentIds().filter(id => this.startsAutomatically(id));
     if (enabledIds.length === 0) return;
     const scan = await this.scan(false).catch(() => this.lastScan ?? []);
     if (this.disposed) return;
@@ -588,8 +621,27 @@ export class MultiAgentAapHub implements AapHandler {
     }
   }
 
+  startsAutomatically(id: string): boolean {
+    return this.startupMode(id) === "auto";
+  }
+
+  private startupMode(id: string): "auto" | "demand" | "attach" {
+    // Only AA36's managed Windows connector supplies this policy. A standalone
+    // connector, queue recovery and other clients keep their original lifecycle.
+    if (this.monitor && id === "codex") return "auto";
+    const policy = (this.env ?? process.env).AA36_STARTUP;
+    if (policy === undefined) return "auto";
+    try {
+      const value = JSON.parse(policy)?.[id];
+      if (value === "auto") return "auto";
+      if (id === "dsh" && value === "attach") return "attach";
+    } catch { /* Invalid local policy must never launch additional agents. */ }
+    return "demand";
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.monitor?.dispose();
     this.progressWatcher.dispose();
     this.interactionWatcher.dispose();
     if (this.timer) clearInterval(this.timer);
@@ -839,7 +891,7 @@ export class MultiAgentAapHub implements AapHandler {
       protocol: this.agentProtocol(agentId),
       enabled,
       status: enabled ? (starting ? "starting" : processStatus) : "disabled",
-      sleeping: enabled && this.sleeping,
+      sleeping: enabled && (this.sleeping || (!starting && processStatus === "disabled" && !this.startsAutomatically(agentId))),
       restart_required: rt?.process.restartRequired ?? false,
       last_error: rt?.process.lastError ?? null,
       protocol_version: rt?.process.protocolVersion ?? null,
@@ -1024,6 +1076,7 @@ export class MultiAgentAapHub implements AapHandler {
 
   private startAgent(rt: AgentRuntime, options?: { dshAutoStart?: boolean }): Promise<void> {
     if (rt.process.status === "running") return Promise.resolve();
+    if (this.startupMode(rt.id) === "attach") options = { dshAutoStart: false };
     const wantsDshAutoStart = options?.dshAutoStart !== false;
     const supersedingBackgroundReconnect =
       rt.startPromise !== null && rt.startDshAutoStart === false && wantsDshAutoStart;
@@ -1202,6 +1255,7 @@ export class MultiAgentAapHub implements AapHandler {
     this.sleeping = false;
     this.log("info", "waking agents");
     for (const id of this.enabledAgentIds()) {
+      if (!this.startsAutomatically(id)) continue;
       const rt = this.runtimeFor(id);
       void this.startAgent(rt).catch(noop);
       this.broadcastAgent(rt);
@@ -1818,7 +1872,7 @@ export class MultiAgentAapHub implements AapHandler {
     const rt = this.runtimeFor(agentId);
     this.broadcastAgent(rt);
     this.emitStoredSessionsForAgent(agentId);
-    await this.startAgent(rt).catch(noop);
+    if (this.startsAutomatically(agentId)) await this.startAgent(rt).catch(noop);
     return this.runtimeInfo(agentId);
   }
 
@@ -1832,7 +1886,7 @@ export class MultiAgentAapHub implements AapHandler {
     this.lastActivityAt = this.now();
     this.sleeping = false;
     const rt = this.runtimeFor(agentId);
-    void this.startAgent(rt).catch((err: unknown) => {
+    if (this.startsAutomatically(agentId)) void this.startAgent(rt).catch((err: unknown) => {
       // The process records the failure itself (`last_error`); the log and a broadcast make it visible either way.
       this.log("warn", "agent did not start", { agent_id: agentId, error: errMessage(err) });
       this.broadcastAgent(rt);
@@ -1905,6 +1959,7 @@ export class MultiAgentAapHub implements AapHandler {
 
   private descriptorOf(rt: AgentRuntime): AgentDescriptor {
     const status = rt.process.status;
+    const dormant = status === "disabled" && !rt.startPromise && !this.startsAutomatically(rt.id);
     const base: AgentDescriptor =
       rt.lastDescriptor ??
       ({
@@ -1914,7 +1969,7 @@ export class MultiAgentAapHub implements AapHandler {
         status: "starting",
         auth: { status: "unauthenticated", methods: [] },
         capabilities: {
-          create_session: cap(true, false, "agent_not_running"),
+          create_session: dormant ? cap(true, true) : cap(true, false, "agent_not_running"),
           get_sessions: cap(true, true),
           watch_sessions: cap(true, true),
           inspect_context: cap(true, true),
@@ -1928,7 +1983,7 @@ export class MultiAgentAapHub implements AapHandler {
       errorMessage = rt.process.lastError ?? "agent failed";
     } else if (status === "disabled") {
       // asleep (or not started yet): the next client call starts it
-      descStatus = rt.lastDescriptor ? "ready" : "starting";
+      descStatus = dormant || rt.lastDescriptor ? "ready" : "starting";
     }
     return {
       ...base,
@@ -1939,7 +1994,7 @@ export class MultiAgentAapHub implements AapHandler {
       ext: {
         ...(base.ext ?? {}),
         [AA_EXT.processStatus]: status,
-        [AA_EXT.sleeping]: this.sleeping,
+        [AA_EXT.sleeping]: this.sleeping || dormant,
         [AA_EXT.restartRequired]: rt.process.restartRequired,
       },
     };
@@ -1991,12 +2046,17 @@ export class MultiAgentAapHub implements AapHandler {
     const updatedAt = meta?.updated_at && meta.updated_at > s.updated_at ? meta.updated_at : s.updated_at;
     const actor = this.resolveSessionActor(composite);
     const lastInterruptedAt = this.lastInterruptedAtBySession.get(composite);
+    const trial = (this.handoff || this.monitor) && agentId === "codex" ? this.runtimes.get(agentId)?.process.handler : null;
+    const writer = trial instanceof LabHandoff && (!this.monitor?.protectedId || this.monitor.protectedId === composite)
+      ? trial.handoffStatus(s.id) : undefined;
+    const { "aa/codex_handoff": _trial, "aa/codex_writer": _writer, ...ext } = s.ext ?? {};
     const pendingInteractions = this.interactionWatcher.getPending(composite);
     return {
       ...rest,
       id: composite,
       cwd: meta?.cwd ?? canonicalizePath(s.cwd ?? this.defaultCwd()),
-      title: meta?.title || s.title,
+      title: (this.monitor?.protectedId === composite && !this.monitor.queue
+        ? "[上次排队结果待核实 · 只读] " : "") + (meta?.title || s.title),
       updated_at: updatedAt,
       agent: { ...s.agent, id: agentId },
       native_session_id: s.native_session_id ?? s.id,
@@ -2005,10 +2065,16 @@ export class MultiAgentAapHub implements AapHandler {
         ...s.capabilities,
         rename: cap(true, true),
         delete: cap(false, false, "not_supported"),
+        ...(writer && writer !== "owned" ? {
+          ...coldCapabilities("locked_by_other_writer"),
+          rename: cap(true, false, "locked_by_other_writer"),
+          interact: cap(true, false, "locked_by_other_writer"),
+        } : {}),
       },
       ...(forkedFrom ? { forked_from: forkedFrom } : {}),
       ext: {
-        ...(s.ext ?? {}),
+        ...ext,
+        ...(this.handoff && writer ? { "aa/codex_handoff": "v1", "aa/codex_writer": writer } : {}),
         [AA_EXT.pinned]: meta?.pinned ?? false,
         [AA_EXT.sortKey]: meta?.sort_key ?? "",
         [AA_EXT.unread]: meta?.unread ?? false,
@@ -2126,7 +2192,12 @@ export class MultiAgentAapHub implements AapHandler {
     this.metaBus.emit({ composite: view.id, session: view });
   }
 
-  private listViews(filter: { agent?: string | undefined; cwd?: string | undefined }): Session[] {
+  private sidebar(rows: Session[], summary?: boolean): Session[] {
+    return summary && ownerView(this.resolveCaller()) && rows.some(s=>s.agent.id==="codex")
+      ? renamedRows(sidebarSessions(rows,this.stateDb,this.effectiveAgentEnv("codex")),this.stateDb) : rows;
+  }
+
+  private listViews(filter: { agent?: string | undefined; cwd?: string | undefined; summary_only?: boolean }): Session[] {
     // Self-heal: cached sessions `state.db` lost track of get their `sessions_meta` back (pin/order need a row).
     for (const row of this.cacheDb.listCachedSessions()) {
       if (!this.isEnabled(row.agentId)) continue;
@@ -2134,13 +2205,15 @@ export class MultiAgentAapHub implements AapHandler {
       if (!this.stateDb.getSessionMetaByNative(row.agentId, row.nativeSessionId)) this.persistCachedSummary(row);
     }
     const sortMode: SortMode = this.stateDb.getSettings().sortMode;
-    const cwd = filter.cwd ? canonicalizePath(filter.cwd) : undefined;
+    const selected = filter.cwd ? canonicalizePath(filter.cwd) : undefined;
+    const cwd = filter.summary_only && ownerView(this.resolveCaller()) ? undefined : selected;
     const out: Session[] = [];
     for (const meta of this.stateDb.listSessionsMeta({ sortMode, ...(filter.agent ? { agentId: filter.agent } : {}), ...(cwd ? { cwd } : {}) })) {
       if (!this.isEnabled(meta.agent_id)) continue;
       out.push(projectSessionSummary(this.viewOfMeta(meta)));
     }
-    return out;
+    const shown=this.sidebar(out,filter.summary_only);
+    return !cwd && selected ? shown.filter(s=>s.cwd && canonicalizePath(s.cwd)===selected) : shown;
   }
 
   private persistCachedSummary(row: CachedSessionSummary): void {
@@ -2621,10 +2694,33 @@ export class MultiAgentAapHub implements AapHandler {
         ? cached.data
         : null;
     const explicitCwd = this.resolveExplicitCwd(params.cwd);
+    const mode = this.startupMode(agentId);
+    const offer = canLoadModels(agentId, this.resolveCaller(), mode);
+    const {load,action,values} = parseLoad(agentId, params.draft_selections, offer);
+    const {draft_selections: _draft,...context} = params;
+    if (ctx.signal?.aborted) throw new AapError("cancelled","Context request cancelled");
+    // The desktop opens a blank composer and probes the default agent before
+    // the first click. Do not start a process or restore past permission choices.
+    const preview = (failed = false): InspectContextResponse => ({
+        agent: { id: agentId, title: this.agentName(agentId) },
+        ...(explicitCwd ? { cwd: explicitCwd } : {}),
+        capabilities: { ...coldCapabilities("agent_not_running"), send: cap(true, true) },
+        commands: cachedData?.commands ?? [], selections: offer ? [loadChoice(agentId,mode,failed ? action : undefined)] : [],
+    });
+    if (mode !== "auto" && !load && (rt.process.status === "disabled" || (offer && rt.process.status === "error")) &&
+        !rt.startPromise && (offer || !Object.keys(values ?? {}).length)) {
+      return preview();
+    }
+    const onFailure = (err: unknown): null => {
+      if (!load || ctx.signal?.aborted || (err instanceof AapError &&
+          !["internal","unavailable","deadline_exceeded"].includes(err.code))) throw err;
+      return null;
+    };
     const inspectCwd = explicitCwd ?? this.ensureScratchRootDir();
-    const running = await this.ensureRunning(agentId);
+    const running = await this.ensureRunning(agentId).catch(onFailure);
+    if (!running) return preview(true);
     const last = this.stateDb.getLastSessionConfig(agentId) ?? {};
-    const draft = params.draft_selections ?? {};
+    const draft = values ?? {};
     const managedPrefixes = this.managedModelPrefixes(agentId);
     const rememberedDraft = filterCompatibleRememberedDraft(last, draft, managedPrefixes);
     const mergedDraft: Record<string, SelectionValue> = { ...rememberedDraft, ...draft };
@@ -2632,14 +2728,15 @@ export class MultiAgentAapHub implements AapHandler {
     const base = await this.needingAuth(running, () =>
       this.handlerOf(running).inspectContext(
         {
-          ...params,
+          ...context,
           agent: agentId,
           cwd: inspectCwd,
           ...(hasDraft ? { draft_selections: mergedDraft } : {}),
         },
         ctx,
       ),
-    );
+    ).catch(onFailure);
+    if (!base) return preview(true);
     if (base.commands.length > 0) {
       this.persistCaps(running, {
         session_capabilities: base.capabilities,
@@ -2666,7 +2763,9 @@ export class MultiAgentAapHub implements AapHandler {
       const wanted = (draft[sel.id] ?? remembered) as SelectionValue | undefined;
       return wanted !== undefined && valueFitsSelection(sel, wanted) ? withSelectionValue(sel, wanted) : sel;
     });
-    return { ...base, agent: { ...base.agent, id: agentId }, selections: applied, commands };
+    const shown = load || (offer && modelDraft(draft,applied)) ? modelOptions(applied) : applied;
+    if (load && !shown.some(s => isModelSelection(s,s.id) && s.options?.length)) return preview(true);
+    return { ...base, agent: { ...base.agent, id: agentId }, selections: shown, commands };
   }
 
   // ── AapHandler: sessions ───────────────────────────────────────────────────────────────────────────────────────
@@ -2676,12 +2775,14 @@ export class MultiAgentAapHub implements AapHandler {
     _ctx: CallOptions,
   ): Promise<{ sessions: Session[]; next_cursor?: string }> {
     this.touch();
-    const all = this.listViews({ agent: params.agent, cwd: params.cwd });
+    const all = this.listViews(params);
     const offset = params.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
     const limit = params.limit && params.limit > 0 ? params.limit : undefined;
     const page = limit !== undefined ? all.slice(offset, offset + limit) : all.slice(offset);
     const next = limit !== undefined && offset + limit < all.length ? String(offset + limit) : undefined;
-    return { sessions: page, ...(next ? { next_cursor: next } : {}) };
+    const route = this.monitor?.queue, caller = this.resolveCaller();
+    const sessions=page.map(s=>this.display(route?.decorate(s,caller) ?? s,caller));
+    return { sessions, ...(next ? { next_cursor: next } : {}) };
   }
 
   async *watchSessions(
@@ -2695,25 +2796,48 @@ export class MultiAgentAapHub implements AapHandler {
       maxBufferedBytes: this.watchMaxBufferedBytes,
       buildSnapshot: () => ({
         type: "sessions_snapshot",
-        sessions: this.listViews({ agent: params.agent, cwd: params.cwd }),
+        sessions: this.listViews(params),
       }),
     });
     const unsubscribe = this.sessionsBus.subscribe(({ event, agentId, cwd: eventCwd }) => {
       if (params.agent && agentId !== params.agent) return;
-      if (cwd && event.type === "session_upsert" && (eventCwd ? canonicalizePath(eventCwd) : undefined) !== cwd) return;
+      if (cwd && !params.summary_only && event.type === "session_upsert" && (eventCwd ? canonicalizePath(eventCwd) : undefined) !== cwd) return;
       queue.push(event);
     });
     queue.observeAbort(ctx.signal);
     if (!passive) this.activeWatchers++;
     try {
-      const initial = this.listViews({ agent: params.agent, cwd: params.cwd });
+      const initial = this.listViews(params);
       for (const s of initial) {
         if (!this.lastSummaryViewJson.has(s.id)) {
           this.lastSummaryViewJson.set(s.id, this.summaryDiffKey(s));
         }
       }
       queue.push({ type: "sessions_snapshot", sessions: initial });
-      for await (const ev of queue) yield ev;
+      const route = this.monitor?.queue, caller = this.resolveCaller();
+      const membership=new Set<string>();
+      for await (const ev of queue) {
+        const present=(s:Session)=>this.display(route?.decorate(s,caller) ?? s,caller);
+        if (ev.type === "session_upsert") {
+          const s=this.sidebar([ev.session],params.summary_only)[0]!;
+          if(!cwd || (s.cwd && canonicalizePath(s.cwd)===cwd)){
+            if(cwd)membership.add(s.id);
+            yield { ...ev, session: present(s) };
+          }else if(membership.delete(s.id)){
+            const rows=this.listViews(params);
+            membership.clear();
+            for(const row of rows)membership.add(row.id);
+            yield {type:"sessions_snapshot",sessions:rows.map(present)};
+          }
+        }else if (ev.type === "sessions_snapshot"){
+          membership.clear();
+          if(cwd)for(const row of ev.sessions)membership.add(row.id);
+          yield { ...ev, sessions: ev.sessions.map(present) };
+        }else{
+          if(ev.type==="session_deleted")membership.delete(ev.session_id);
+          yield ev;
+        }
+      }
     } finally {
       unsubscribe();
       queue.abort();
@@ -2731,15 +2855,17 @@ export class MultiAgentAapHub implements AapHandler {
     if (rt?.process.status === "running" && this.isEnabled(agentId)) {
       await this.alignSession(rt, params.session_id, childId);
       const { session } = await this.handlerOf(rt).getSession({ session_id: childId }, {});
-      return { session: this.mapSession(agentId, session) };
+      const view = this.mapSession(agentId, session);
+      const caller=this.resolveCaller();
+      return {session:this.display(this.monitor?.queue?.decorate(view,caller) ?? view,caller)};
     }
     const meta = this.stateDb.getSessionMeta(params.session_id);
     if (!meta || !this.isEnabled(agentId)) throw new AapError("not_found", `Session not found: ${params.session_id}`);
-    // the agent is asleep or starting: answer from the cache (this call wakes it)
-    if (this.isEnabled(agentId) && this.runtimes.get(agentId)?.process.status !== "starting") {
+    // A metadata request is not a request for live conversation content.
+    if (this.startsAutomatically(agentId) && this.runtimes.get(agentId)?.process.status !== "starting") {
       void this.ensureRunning(agentId).catch(noop);
     }
-    return { session: this.sessionFromMeta(meta) };
+    return { session: this.display(this.sessionFromMeta(meta),this.resolveCaller()) };
   }
 
   async createSession(params: CreateSessionRequest, ctx: CallOptions): Promise<CreateSessionResponse> {
@@ -2753,6 +2879,12 @@ export class MultiAgentAapHub implements AapHandler {
   ): Promise<{ response: CreateSessionResponse; deduplicated: boolean }> {
     this.touch();
     const agentId = this.pickAgent(params.agent);
+    // Both clients can explicitly reselect the initial row. That is a no-op,
+    // while an in-flight load must never result in sending with a wrong model.
+    const pick = parseLoad(agentId, params.selections,
+      canLoadModels(agentId, this.resolveCaller(), this.startupMode(agentId)));
+    if (pick.action === "idle") params = {...params, selections:pick.values};
+    else rejectLoadField(params.selections);
     const requestId = params.client_request_id?.trim();
     const dedupKey = requestId ? `${agentId}\0${requestId}` : undefined;
     // Any title at creation can disable the runtime's own naming (including external AAP agents).
@@ -2929,10 +3061,16 @@ export class MultiAgentAapHub implements AapHandler {
     return { response: value, deduplicated };
   }
 
+  private requireNotQueueOnly(id: string, operation="此操作") {
+    if (this.monitor?.protectedId === id)
+      throw new AapError("unsupported_capability", "桌面排队模式不支持" + operation + "。请在电脑端查看原消息状态，勿重复发送。");
+  }
+
   async renameSession(
     params: { session_id: ID; title: string; also_agent?: boolean },
     ctx: CallOptions,
   ): Promise<{ session: Session }> {
+    this.requireNotQueueOnly(params.session_id);
     const trimmed = params.title.trim();
     if (!trimmed) throw new AapError("invalid_argument", "Session title cannot be empty");
     const { agentId, childId } = this.parseSessionId(params.session_id);
@@ -3007,6 +3145,7 @@ export class MultiAgentAapHub implements AapHandler {
     archived: boolean;
     also_agent?: boolean;
   }): Promise<{ session: Session }> {
+    this.requireNotQueueOnly(params.session_id);
     this.touch();
     const meta = this.stateDb.getSessionMeta(params.session_id);
     if (!meta) throw new AapError("not_found", `Session not found: ${params.session_id}`);
@@ -3054,6 +3193,7 @@ export class MultiAgentAapHub implements AapHandler {
     params: { session_id: ID; upto_turn_id?: ID; title?: string },
     ctx: CallOptions,
   ): Promise<{ session: Session }> {
+    this.requireNotQueueOnly(params.session_id);
     return this.scoped(params.session_id, async (handler, childId, rt) => {
       const hintCwd = rt.childSessions.get(childId)?.cwd ?? this.stateDb.getSessionMeta(params.session_id)?.cwd;
       const pendingProject = this.beginPendingNewProjectCreate(rt.id, hintCwd);
@@ -3085,6 +3225,7 @@ export class MultiAgentAapHub implements AapHandler {
     params: { session_id: ID; after_turn_id: ID | null; mode?: "conversation" | "files" | "both" },
     ctx: CallOptions,
   ): Promise<{ epoch: string }> {
+    this.requireNotQueueOnly(params.session_id);
     return this.scoped(params.session_id, async (handler, childId) => {
       const res = await handler.rewindSession({ ...params, session_id: childId }, ctx);
       this.exportCache.invalidate(params.session_id);
@@ -3096,7 +3237,32 @@ export class MultiAgentAapHub implements AapHandler {
     params: { session_id: ID; action_id: string; input?: string },
     ctx: CallOptions,
   ): Promise<RunSessionActionResponse> {
+    if (params.action_id !== "reload" || ![undefined, "poll"].includes(params.input)) this.requireNotQueueOnly(params.session_id);
     return this.scoped(params.session_id, async (handler, childId, rt) => {
+      if (this.monitor && !this.monitor.protectedId && handler instanceof LabHandoff && rt.id === "codex") {
+        const reload = await this.monitor.iosReload(params.session_id, this.resolveCaller(), handler,
+          params.action_id, params.input, () => {
+            const live = rt.childSessions.get(childId);
+            return this.sessionWatchers.get(params.session_id) === 1 && live?.status === "idle" &&
+              live.pending_interaction_count === 0 && !this.interactionWatcher.getPending(params.session_id).length;
+          }, ctx.signal);
+        if (reload && reload !== "owned") throw new AapError("busy", "暂时无法接回，请检查电脑端是否仍在使用");
+      }
+      if (params.action_id.startsWith(HANDOFF)) {
+        if (!this.handoff || rt.id !== "codex" || !(handler instanceof LabHandoff))
+          throw new AapError("unsupported_capability", "当前连接不支持交还");
+        const previous = handler.handoffStatus(childId);
+        const response = await this.handoff.action(params.session_id, childId, this.resolveCaller(), handler,
+          params.action_id.slice(HANDOFF.length), params.input, () => {
+            const live = rt.childSessions.get(childId);
+            return !this.disposed && !this.sleeping && rt.process.handler === handler &&
+              this.sessionWatchers.get(params.session_id) === 1 && live?.status === "idle" &&
+              !live.pending_interaction_count && !this.interactionWatcher.getPending(params.session_id).length;
+          }, ctx.signal);
+        if (previous !== handler.handoffStatus(childId) || params.action_id === HANDOFF + "status")
+          this.notifySessionMetaChanged(params.session_id);
+        return response;
+      }
       const hintCwd = rt.childSessions.get(childId)?.cwd ?? this.stateDb.getSessionMeta(params.session_id)?.cwd;
       const pendingProject = this.beginPendingNewProjectCreate(rt.id, hintCwd);
       let res: RunSessionActionResponse;
@@ -3142,6 +3308,8 @@ export class MultiAgentAapHub implements AapHandler {
     ctx: CallOptions,
   ): Promise<Snapshot> {
     return this.scoped(params.session_id, async (handler, childId, rt) => {
+      if (handler instanceof LabHandoff)
+        await this.monitor?.readQueue(params.session_id, this.resolveCaller(), handler, ctx.signal);
       const snap = await handler.getSnapshot(
         {
           ...params,
@@ -3151,10 +3319,14 @@ export class MultiAgentAapHub implements AapHandler {
         ctx,
       );
       this.rememberObservedCaps(rt, snap.session);
-      return this.mapSnapshot(rt.id, params.session_id, snap, {
+      const mapped = this.mapSnapshot(rt.id, params.session_id, snap, {
         ...(params.include_commands !== undefined ? { includeCommands: params.include_commands } : {}),
         ...(params.slot_kinds !== undefined ? { slotKinds: params.slot_kinds } : {}),
       });
+      const queue = this.monitor?.queue;
+      if (queue?.id === params.session_id) mapped.session = queue.decorate(mapped.session, this.resolveCaller());
+      const caller=this.resolveCaller();
+      return ownerView(caller) ? this.questionView.snapshot(params.session_id,mapped) : mapped;
     });
   }
 
@@ -3204,6 +3376,35 @@ export class MultiAgentAapHub implements AapHandler {
   async *watchSession(
     params: { session_id: ID; max_turns?: number; include_commands?: boolean; slot_kinds?: SlotKind[] },
     ctx: CallOptions,
+  ): AsyncIterable<WatchEvent> {
+    const leave = this.handoff?.watch(params.session_id, this.resolveCaller(), ctx.signal);
+    const watch = this.monitor?.watch(params.session_id, this.resolveCaller(), ctx.signal);
+    let failed = false;
+    try {
+      const queue = this.monitor?.queue;
+      const caller = this.resolveCaller();
+      for await (const raw of this.watchSessionBody(params, ctx, watch)) {
+          const event=ownerView(caller) ? this.questionView.event(params.session_id,raw) : raw;
+          if (queue?.id === params.session_id && event.type === "snapshot") {
+            await queue.refresh(true, event.snapshot.turns.at(-1));
+            yield { ...event, snapshot: { ...event.snapshot, session: queue.decorate(event.snapshot.session, caller) } };
+          } else if (queue?.id === params.session_id && event.type === "session_upsert") {
+            yield { ...event, session: queue.decorate(event.session, caller) };
+          } else yield event;
+      }
+    } catch (err) {
+      failed = true;
+      throw err;
+    } finally {
+      leave?.();
+      watch?.end(!failed && ctx.signal?.aborted === true);
+    }
+  }
+
+  private async *watchSessionBody(
+    params: { session_id: ID; max_turns?: number; include_commands?: boolean; slot_kinds?: SlotKind[] },
+    ctx: CallOptions,
+    watch?: ReturnType<CodexWatchMonitor["watch"]>,
   ): AsyncIterable<WatchEvent> {
     const passive = !this.touch();
     const composite = params.session_id;
@@ -3332,6 +3533,19 @@ export class MultiAgentAapHub implements AapHandler {
         const readyEv = coalescer.shiftReady();
         if (readyEv) {
           if (!coalescer.hasPending) clearFlushTimer();
+          if (watch && readyEv.type === "snapshot") {
+            watch.snapshot(handler instanceof LabHandoff ? {
+              adapter: handler,
+              changed: () => this.notifySessionMetaChanged(composite),
+              current: () => !this.disposed && !this.sleeping && rt.process.handler === handler &&
+                this.runtimes.get(agentId) === rt,
+              idle: () => {
+                const live = rt.childSessions.get(childId);
+                return !this.sessionWatchers.get(composite) && live?.status === "idle" &&
+                  live.pending_interaction_count === 0 && !this.interactionWatcher.getPending(composite).length;
+              },
+            } : undefined);
+          }
           yield readyEv;
           if (!ready) ready = true;
           if (readyEv.type === "session_deleted") {
@@ -3475,6 +3689,10 @@ export class MultiAgentAapHub implements AapHandler {
     },
     ctx: CallOptions,
   ): Promise<{ result: SendResult; deduplicated: boolean }> {
+    const queue = this.monitor?.queue;
+    if (queue?.id === params.session_id) return queue.send(params, this.resolveCaller(), ctx.signal);
+    if (this.monitor?.protectedId === params.session_id)
+      throw new AapError("busy", "上次排队结果待核实，当前对话只读");
     const dedupKey = params.client_msg_id.trim();
     const execute = (): Promise<SendResult> =>
       this.scoped(params.session_id, async (handler, childId, rt) => {
@@ -3562,14 +3780,17 @@ export class MultiAgentAapHub implements AapHandler {
   }
 
   async cancelQueued(params: { session_id: ID; queue_id: ID }, ctx: CallOptions): Promise<{ ok: true }> {
+    this.requireNotQueueOnly(params.session_id, "在手机编辑或取消队列消息");
     return this.scoped(params.session_id, (handler, childId) => handler.cancelQueued({ ...params, session_id: childId }, ctx));
   }
 
   async promoteQueued(params: { session_id: ID; queue_id: ID; mode: "steer" | "interrupt_and_send" }, ctx: CallOptions): Promise<SendResult> {
+    this.requireNotQueueOnly(params.session_id, "在手机提前执行队列消息");
     return this.scoped(params.session_id, (handler, childId) => handler.promoteQueued({ ...params, session_id: childId }, ctx));
   }
 
   async interrupt(params: { session_id: ID; slot_id?: ID }, ctx: CallOptions): Promise<{ ok: true }> {
+    this.requireNotQueueOnly(params.session_id);
     if (!params.slot_id) {
       this.progressWatcher.untrack(params.session_id);
       const nowMs = this.now();
@@ -3588,6 +3809,8 @@ export class MultiAgentAapHub implements AapHandler {
     params: { session_id: ID; values: Record<string, SelectionValue> },
     ctx: CallOptions,
   ): Promise<{ selections: Selection[] }> {
+    this.requireNotQueueOnly(params.session_id);
+    rejectLoadField(params.values);
     return this.scoped(params.session_id, async (handler, childId, rt) => {
       const res = await handler.setSelections({ ...params, session_id: childId }, ctx);
       const composite = params.session_id;
@@ -3603,6 +3826,7 @@ export class MultiAgentAapHub implements AapHandler {
   }
 
   async runCommand(params: { session_id: ID; command_id: string; args?: string }, ctx: CallOptions): Promise<{ notice?: string }> {
+    this.requireNotQueueOnly(params.session_id);
     return this.scoped(params.session_id, (handler, childId) => handler.runCommand({ ...params, session_id: childId }, ctx));
   }
 
@@ -3610,6 +3834,7 @@ export class MultiAgentAapHub implements AapHandler {
     params: { session_id: ID; interaction_id: ID; action_id: string; input?: unknown },
     ctx: CallOptions,
   ): Promise<{ resolved: boolean }> {
+    this.requireNotQueueOnly(params.session_id);
     return this.scoped(params.session_id, async (handler, childId, rt) => {
       this.recentlyInterrupted.delete(params.session_id);
       this.lastInterruptedAtBySession.delete(params.session_id);

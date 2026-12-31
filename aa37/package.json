@@ -1,0 +1,30 @@
+{
+  "name": "aa37-windows-build",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@anywhere-labs/aap": "file:../vendor/aap/anywhere-labs-aap-0.1.0.tgz",
+    "@anywhere-labs/aap-adapter-acp": "file:../vendor/aap/anywhere-labs-aap-adapter-acp-0.1.0.tgz",
+    "@anywhere-labs/aap-adapter-agy": "file:../vendor/aap/anywhere-labs-aap-adapter-agy-0.1.0.tgz",
+    "@anywhere-labs/aap-adapter-claude": "file:../vendor/aap/anywhere-labs-aap-adapter-claude-0.1.0.tgz",
+    "@anywhere-labs/aap-adapter-codex": "file:../vendor/aap/anywhere-labs-aap-adapter-codex-0.1.0.tgz",
+    "@anywhere-labs/aap-adapter-pi": "file:../vendor/aap/anywhere-labs-aap-adapter-pi-0.1.0.tgz",
+    "typescript": "5.9.3",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "@esbuild/win32-x64": "0.28.2",
+    "@electron/asar": "4.0.1",
+    "@minhspark/codex-mcp-bridge": "3.2.5",
+    "@xterm/addon-serialize": "0.14.0",
+    "@xterm/headless": "6.0.0",
+    "meshcall": "0.5.2",
+    "@lydell/node-pty": "1.1.0",
+    "zod": "4.6.7",
+    "ws": "8.23.4",
+    "ajv": "8.21.0",
+    "ajv-formats": "3.0.1",
+    "electron": "45.5.0",
+    "electron-updater": "6.8.11",
+    "fast-uri": "3.1.9"
+  }
+}

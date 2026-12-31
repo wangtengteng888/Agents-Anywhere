@@ -17,7 +17,7 @@ import {
 } from "../src/main/app-protocol.js";
 import { fallbackPageHtml } from "../src/main/fallback-page.js";
 
-function makeWebRoot(t: test.TestContext): string {
+function makeWebRoot(t: import("node:test").TestContext): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), "aa-dsk-web-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (rel: string, content: string) => {

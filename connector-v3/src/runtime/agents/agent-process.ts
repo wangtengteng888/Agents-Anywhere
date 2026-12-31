@@ -1,3 +1,4 @@
+import { resolveCodexStoreCommand } from "./codex-store.js";
 /**
  * One agent process: `disabled` → `starting` → `running`, or `error` when it exits on its own. A process is a thin
  * shell around an AAP handler (an `AcpAgentAdapter` over the agent's stdio, or a native AAP child over NDJSON) that
@@ -15,6 +16,7 @@ import { killChildProcessTree, resolveWindowsSpawnCommand } from "@anywhere-labs
 import { AcpAgentAdapter, AcpJsonRpcConnection } from "@anywhere-labs/aap-adapter-acp";
 import { AgyAgentAdapter } from "@anywhere-labs/aap-adapter-agy";
 import { ClaudeAgentAdapter } from "@anywhere-labs/aap-adapter-claude";
+import { LabHandoff, type HandoffLab } from "./codex-handoff-lab.js";
 import { CodexAdapter } from "@anywhere-labs/aap-adapter-codex";
 import { PiAgentAdapter } from "@anywhere-labs/aap-adapter-pi";
 
@@ -241,6 +243,7 @@ export function createDefaultAgentHandlerFactory(
     hasInteractionReceipt?: (agentId: string, sessionId: string, interactionId: string) => boolean;
     shouldAutoTitle?: (agentId: string, sessionId: string) => boolean;
     codexBridgeManager?: CodexBridgeManager;
+    codexHandoffLab?: HandoffLab;
   } = {},
 ): AgentHandlerFactory {
   const resolveSystemProxy = deps.detectSystemProxy ?? (() => detectSystemProxy({ forceRefresh: true }));
@@ -323,9 +326,12 @@ export function createDefaultAgentHandlerFactory(
       };
     }
     if (spec.native === "codex") {
+      if (deps.codexHandoffLab?.queueOnlyThread && spec.codexDesktopBridge)
+        throw new AapError("unsupported_capability", "Queue-only lab cannot attach the shared desktop bridge");
       const exit = createExitChannel();
-      const codexExecutable =
+      const configured =
         spec.env.CODEX_PATH ?? (spec.command && spec.command !== "codex" ? spec.command : undefined);
+      const codexExecutable = configured ? await resolveCodexStoreCommand(configured) : configured;
       let desktopOptions: { endpoint: () => ReturnType<CodexBridgeManager["readLiveEndpoint"]>; idleMs: number } | undefined;
       if (spec.codexDesktopBridge && deps.codexBridgeManager) {
         // Pure business toggle: only controls whether CodexAdapter attaches to the independently
@@ -334,7 +340,7 @@ export function createDefaultAgentHandlerFactory(
         const mgr = deps.codexBridgeManager;
         desktopOptions = { endpoint: () => mgr.readLiveEndpoint({ env: resolvedEnv }), idleMs: 60_000 };
       }
-      const adapter = await CodexAdapter.connect({
+      const options: Parameters<typeof CodexAdapter.connect>[0] = {
         agentId: spec.agentId,
         agentTitle: title,
         forkParent: (sessionId) => deps.forkParent?.(spec.agentId, sessionId),
@@ -347,7 +353,10 @@ export function createDefaultAgentHandlerFactory(
         env: resolvedEnv,
         onStderr,
         onExit: exit.fire,
-      });
+      };
+      const adapter = deps.codexHandoffLab && !spec.codexDesktopBridge
+        ? await LabHandoff.open(options, deps.codexHandoffLab)
+        : await CodexAdapter.connect(options);
       if (signal?.aborted) {
         await adapter.close().catch(() => undefined);
         throw new AapError("cancelled", `agent ${spec.agentId} startup was cancelled`);

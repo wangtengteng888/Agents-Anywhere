@@ -1,0 +1,29 @@
+Agents Anywhere AA37 Windows 社区构建 3.0.1-aa37.1
+适用于 Windows x64，安装到当前用户。此版本未经官方发布，无代码签名。
+
+1. 复制 AA37-Windows-x64-Setup.exe 到目标电脑。建议同时复制校验文件。
+   在安装包所在文件夹打开 PowerShell，执行
+   Get-FileHash -Algorithm SHA256 -LiteralPath .\AA37-Windows-x64-Setup.exe
+   预期 SHA-256
+   04333c88a36e5ea8c9164c8fc04c3c54e59e4cf65d2be5552f48ceae3ac15e73
+   如校验不符或安全软件拦截，请停止安装并核实来源。无需关闭防护。
+
+2. 保存 AA 里的工作，从系统托盘退出正在运行的 Agents Anywhere。
+   用实际使用 AA 的 Windows 用户双击安装包。无需预装官方 AA、AA36 或编译环境。
+   不覆盖同名安装目录或快捷方式。安装后不会自动启动。
+   安装目录为 %LOCALAPPDATA%\Programs\AgentsAnywhere-AA37。
+
+3. 在目标电脑自行安装并登录需要使用的 Codex、反重力或 DeepSeek Harness。
+   从桌面打开 Agents Anywhere AA37。新电脑自行登录，在 iPhone 上添加该电脑并核对安全码。
+   已经配对过的电脑先检查原有配对。不要复制其他电脑的数据库、密钥或账户文件。
+   程序本体可离线安装。云登录、远程配对和在线模型需要联网。
+
+4. 手机先选择正确的新设备，在新对话中选择助手。若模型尚未加载，点击“按需选模型”再选“启动并加载模型”。
+   可先新建 Codex 测试对话，发送“请不要调用工具，只回复 AA37-OK”。
+   按需启动是新配置的默认值。恢复上一次实时对话也可能启动对应助手。
+   本包未附 frpc.exe，不提供依赖该程序的端口预览。未启用实验性跨端写锁队列。
+   官方更新可能替换本地修改，更新前先核对版本。
+
+5. 卸载时先从托盘退出 AA37，再到 Windows 设置的“应用 → 已安装的应用”选择
+   “Agents Anywhere AA37 (本地修正版)”。卸载程序仅移除本包安装的程序、快捷方式和卸载登记。
+   保留共享用户数据。不要手动清空 .agents-anywhere 或 AppData 中的 Agents Anywhere 文件夹。

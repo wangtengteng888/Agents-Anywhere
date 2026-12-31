@@ -1,3 +1,5 @@
+import { ownerView } from "../runtime/agents/codex-sidebar.js";
+import { renameFor } from "../runtime/agents/project-rename.js";
 /**
  * `aa.v3.Device` MeshCall service: exposes device info/settings, persistent projects, session
  * metadata/layout tabs, filesystem & Git operations, attachment/Cloud Drive transfers, paired
@@ -666,6 +668,11 @@ export class DeviceService {
     }));
   }
 
+  private displayProjects(rows:ReturnType<StateDb["listProjects"]>, caller:CallerIdentity) {
+    const m=ownerView(caller) ? renameFor(this.stateDb) : undefined;
+    return m && rows.some(p=>p.id===m.dest.id) ? rows.filter(p=>p.id!==m.old.id) : rows;
+  }
+
   private assertWriteAllowed(ctx: RpcContext): CallerIdentity {
     const caller = this.resolveCaller(ctx);
     if (caller.kind === "mcp" || caller.kind === "control_plane") {
@@ -801,7 +808,7 @@ export class DeviceService {
       ...(include_archived !== undefined ? { includeArchived: include_archived } : {}),
       ...(sort_mode !== undefined ? { sortMode: sort_mode } : {}),
     });
-    return { projects };
+    return { projects: this.displayProjects(projects,this.resolveCaller(_ctx)) };
   }
 
   @mutates({
@@ -2137,7 +2144,7 @@ export class DeviceService {
       yield {
         type: "snapshot" as const,
         info: this.buildInfo(caller),
-        projects: this.stateDb.listProjects({ includeArchived: true }),
+        projects: this.displayProjects(this.stateDb.listProjects({ includeArchived: true }),caller),
         ...(!isCollaborator && !isLan ? { update: this.buildUpdateState() } : {}),
       };
       while (!ctx.signal.aborted) {
@@ -2150,7 +2157,7 @@ export class DeviceService {
           watcher.projectsDirty = false;
           yield {
             type: "projects_updated" as const,
-            projects: this.stateDb.listProjects({ includeArchived: true }),
+            projects: this.displayProjects(this.stateDb.listProjects({ includeArchived: true }),caller),
           };
           continue;
         }

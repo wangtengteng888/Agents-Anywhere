@@ -26,9 +26,17 @@ const PHONE: CallerIdentity = {
   e2ePeerKey: "phone-key",
 };
 
+const ownedFixtures:string[]=[];
+test.after(()=>{
+  for(const dir of ownedFixtures){
+    if(path.dirname(dir)!==path.resolve(os.tmpdir()) || !/^aa-(ts|mm)-[a-zA-Z0-9]{6}$/.test(path.basename(dir)))throw Error("unexpected fixture path");
+    rmSync(dir,{recursive:true,force:true,maxRetries:3});
+  }
+});
 function makeTempDir(t: test.TestContext, prefix: string): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // On Windows the per-test hooks must close SQLite and the router first.
+  ownedFixtures.push(dir);
   return dir;
 }
 
