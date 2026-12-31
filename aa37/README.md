@@ -2,6 +2,14 @@
 
 **[与官方 v3.0.1 的差异、修复和操作图解](GUIDE.zh-CN.md)** · [English guide](GUIDE.en.md) · [下载 Windows x64 安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe)
 
+**电脑持锁，手机也能在同一条 Codex 对话里续写（AA28 / AA29 真机验证）。** 原版 iPhone App 将普通文字发给 AA，AA 把消息排入桌面 Codex 的队列。电脑无需关闭对话或释放写锁，手机无需点「接管」。回复自动同步到手机，审批仍在电脑上完成。
+
+**AA37 公开版 3.0.1-aa37.1 未开放这条手机排队通道。** 验证仅覆盖指定配对和对话，普通配对不会启用该功能。
+
+![消息从 iPhone 经队列送到持锁的桌面 Codex，回复自动同步回手机。仅在指定配对和对话中验证。](images/desktop-queue.png)
+
+## 公开版功能
+
 可以按需启动 Codex、反重力和 DSH NEXT，在原版 iPhone App 上先加载模型再发消息。若希望自行打开 NEXT，可在托盘选择「仅连接」。更改在下次启动 AA 时生效。
 
 ![在 Windows 托盘分别选择助手启动方式](images/startup.png)
@@ -12,7 +20,7 @@
 
 在 [AA37 Release](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1) 下载 `AA37-Windows-x64-Setup.exe`，参照[安装说明](INSTALL.zh-CN.txt)核对 SHA-256。普通安装仅需 EXE。请使用当前 Windows 用户运行，先退出其他 AA 版本。新电脑需要登录、配对和配置本地助手。保留原版移动客户端。
 
-本版没有预设的项目重命名映射、设备配对或对话授权。部分显示修正依赖本机偏好。实验性指定对话接管在公开版本中拒绝启用。没有附带 frpc.exe，依赖它的端口预览不可用。通过官方更新升级可能覆盖本地修改。
+本版没有预设的项目重命名映射、设备配对或对话授权。部分显示修正依赖本机偏好。若对话显示只读，仍需原客户端释放写锁后才能接管。没有附带 frpc.exe，依赖它的端口预览不可用。通过官方更新升级可能覆盖本地修改。
 
 ## 从源码构建
 

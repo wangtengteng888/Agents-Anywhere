@@ -2,16 +2,34 @@
 
 **Windows x64 · 社区版 3.0.1-aa37.1**　[下载安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [校验与安装](INSTALL.zh-CN.txt) · [English](GUIDE.en.md)
 
+## 电脑持锁时，手机如何继续同一条 Codex 对话？
+
+**AA28 和 AA29 已通过 iPhone 与 Windows 真机验证。** 电脑端 Codex 可以一直开着对话并保留写锁。手机无需解锁对话、点击「接管」或另开对话。AA 把手机发来的普通文字放进桌面 Codex 的消息队列，由持锁的 Codex 在原对话里处理并回复。
+
+> **AA37 公开安装包 3.0.1-aa37.1 未开放手机排队。** 两次测试只对指定的加密配对和对话临时开放。公开源码保留了队列逻辑，移除了与测试电脑和对话绑定的授权。安装后重新配对或最小化 Codex 都不会启用它。若显示「当前对话正被其他 Codex 占用」，需要接管时，请先在原客户端释放对话。
+
+![消息从 iPhone 经队列送到持锁的桌面 Codex，回复自动同步回手机。仅在指定配对和对话中验证。](images/desktop-queue.png)
+
+### 真机验证时，两端看到了什么？
+
+1. **电脑先发。** 桌面 Codex 打开对话并回复第一条消息，继续持有写锁。
+2. **手机接着发。** 在原版 iPhone AA 中打开同一条对话，看到「桌面排队 · 审批回电脑」后发送一次普通文字。收到回复后，底部的排队时钟条消失。
+3. **电脑续写。** 电脑再次发送消息，手机原页面自动显示新回复，无需退出重进。
+4. **手机再发。** 手机在同一页继续发送，收到回复，时钟条再次消失。
+
+排队只表示消息在等待处理。需要审批时，请回电脑确认。如果不确定消息是否送达，先在原对话核对，避免重复发送。
+
+[只读时如何入队](../connector-v3/src/runtime/agents/codex-handoff-lab.ts#L336-L345) · [公开版为何无法投递](../connector-v3/src/host/paired-queue.ts#L18-L22) · [公开版限制测试](public-target.test.mjs)
+
+## 公开版提供哪些功能？
+
 如果你只想用 Codex，可以让反重力和 DSH NEXT 保持待命。如果你想从 iPhone 新建 DeepSeek Harness 对话，现在可以先加载模型，再发第一条消息。两项功能都由 Windows 端提供，手机沿用原版 App。
-
-> **同一条 Codex 对话仍可能只读。** 公开版没有开放实验性的指定对话接管，也不会根据窗口是否最小化来转移控制权。若提示对话被占用，请先在原客户端结束或释放该对话，再尝试接管。急需并行工作时可另开一条对话。
-
-## 版本对照
 
 以下比较针对 [官方 v3.0.1](https://github.com/anywhere-labs/Agents-Anywhere/releases/tag/v3.0.1) 和 [AA37 公开版](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)。启动设置适用于由 AA37 桌面端管理的 Windows 连接器。
 
 | 使用场景 | 官方 v3.0.1 | AA37 公开版 |
 |---|---|---|
+| 桌面 Codex 持有对话写锁 | 手机可能只能查看历史 | 仍可能只读。AA28 / AA29 验证过的手机排队功能未开放 |
 | 打开工作台 | 启动时尝试启动已启用、可用的助手 | 全新配置下，Codex、反重力和 DSH NEXT 默认按需启动。可分别改回自动启动 |
 | 浏览侧栏、切换新对话的助手 | 获取实时选项时可能启动助手 | 可先看缓存列表。助手待命时，打开空白输入页不会自动加载模型 |
 | 使用 DeepSeek Harness | 连接时可能启动 NEXT | 增加「仅连接」。你决定什么时候打开 NEXT |

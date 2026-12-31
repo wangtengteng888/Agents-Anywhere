@@ -3,7 +3,11 @@
 
 [Compare AA37 with upstream v3.0.1](aa37/GUIDE.en.md) · [Download the installer](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [Release notes and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
 
-Choose when Codex, Antigravity and DSH NEXT start. Select a model in the standard iPhone app before you send. AA37 cannot take over a locked Codex conversation.
+**Continue a Codex conversation from your phone while the PC holds the write lock (AA28 / AA29 device tests).** AA queued plain text from the standard iPhone app for desktop Codex. The PC kept the conversation open. The phone received replies automatically without taking over. Approvals stayed on the PC.
+
+**The public AA37 build (3.0.1-aa37.1) does not enable this phone queue.** The tests covered one designated pairing and conversation. Pairing alone does not enable the feature.
+
+In the public build, choose when Codex, Antigravity and DSH NEXT start. Select a model in the standard iPhone app before you send.
 
 AA37 is an unsigned community build. The upstream overview below links to official downloads.
 <!-- /aa:block -->

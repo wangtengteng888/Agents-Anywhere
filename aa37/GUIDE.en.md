@@ -2,16 +2,34 @@
 
 **Windows x64 · Community build 3.0.1-aa37.1** · [Download the installer](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [Release and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1) · [简体中文](GUIDE.zh-CN.md)
 
+## How can a phone continue a conversation while desktop Codex holds the write lock?
+
+**We tested this on an iPhone and a Windows PC with AA28 and AA29.** Desktop Codex kept the conversation open and retained the write lock. AA placed plain text from the phone in the desktop Codex message queue. Desktop Codex processed each message in the same conversation. The phone never needed to unlock the conversation, take over or start a new one.
+
+> **The public AA37 installer (3.0.1-aa37.1) does not enable this queue for phones.** Both tests temporarily authorized one encrypted pairing and one conversation. The public source retains the queue logic but omits the machine and conversation authorization. Pairing again or minimizing Codex will not enable it. If you need to take over a read-only conversation, release it in the original client first.
+
+![In the AA28 and AA29 tests, the phone queued text for desktop Codex, which held the lock and synced replies back to the phone.](images/desktop-queue.png)
+
+### What happened on each device?
+
+1. **PC first.** Desktop Codex opened the conversation, replied and kept the write lock.
+2. **Phone next.** The standard iPhone app showed “桌面排队 · 审批回电脑” (queue on desktop, approve on PC). We sent one text message. The queue indicator cleared when the reply arrived.
+3. **Back to the PC.** We continued on the PC. The new reply appeared on the phone without reopening the conversation.
+4. **Phone again.** We sent another message from the same screen. The reply arrived and the queue indicator cleared again.
+
+A queued message may still be waiting for processing. Handle approvals on the PC. If delivery is uncertain, check the conversation before sending again.
+
+[Queueing in read-only mode](../connector-v3/src/runtime/agents/codex-handoff-lab.ts#L336-L345) · [Public build restriction](../connector-v3/src/host/paired-queue.ts#L18-L22) · [Regression test](public-target.test.mjs)
+
+## Features in the public build
+
 Use Codex while Antigravity and DSH NEXT stay idle. On your iPhone, load the DeepSeek Harness model list before sending a message. These changes run on Windows. Keep the standard iOS app.
-
-> **A Codex conversation can still be read-only.** The public build disables the experiment that handed off a designated conversation. Minimizing a window does not transfer control. Release the conversation in the original client before you retry. Open a separate conversation for parallel work.
-
-## What changed
 
 The comparison is with [upstream v3.0.1](https://github.com/anywhere-labs/Agents-Anywhere/releases/tag/v3.0.1). The startup options apply when the Windows desktop app manages the connector.
 
 | Task | Upstream v3.0.1 | AA37 |
 |---|---|---|
+| Desktop Codex holds the write lock | The phone may only show history | The conversation may still be read-only. The phone queue tested in AA28 / AA29 is disabled |
 | Open the workspace | Tries to start enabled, available agents | Codex, Antigravity and DSH NEXT start on demand by default. You can change each setting separately |
 | Browse the sidebar or switch agents in a blank conversation | A live options request can start the agent | The sidebar can use cached entries. The blank composer can wait for you to request models |
 | Connect to DeepSeek Harness | Connecting can start NEXT | Choose **Connect only** to start NEXT yourself |
