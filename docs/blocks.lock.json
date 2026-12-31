@@ -641,12 +641,12 @@
       "zh-CN": {
         "file": "README.md",
         "line": 1,
-        "sha256": "72c11f0928045e0d"
+        "sha256": "2a82fc3328507fd9"
       },
       "en": {
         "file": "README.en.md",
         "line": 1,
-        "sha256": "37d0ba8620389f80"
+        "sha256": "e47c618b40ac6104"
       }
     },
     "readme.agents": {

@@ -1,5 +1,5 @@
 Agents Anywhere AA43 Windows 社区构建 3.0.1-aa43.2
-适用于 Windows x64，安装到当前用户。这是本地候选版，未经官方发布，无代码签名。
+适用于 Windows x64，安装到当前用户。这是个人维护的社区测试版，未经官方发布，无代码签名。
 
 1. 复制 AA43-Windows-x64-Setup.exe 到目标电脑。建议同时复制校验文件。
    在安装包所在文件夹打开 PowerShell，执行
@@ -10,7 +10,8 @@ Agents Anywhere AA43 Windows 社区构建 3.0.1-aa43.2
 
 2. 保存 AA 里的工作，从系统托盘退出正在运行的 Agents Anywhere。
    用实际使用 AA 的 Windows 用户双击安装包。无需预装官方 AA、AA36 或编译环境。
-   不覆盖同名安装目录或快捷方式。安装后不会自动启动。
+   安装器显示“本地修正版”。若已安装同名 AA43，请先确认无未决消息，退出后卸载旧 AA43 并保留用户数据。
+   安装包不覆盖同名安装目录或快捷方式。安装后不会自动启动。
    安装目录为 %LOCALAPPDATA%\Programs\AgentsAnywhere-AA43。
 
 3. 在目标电脑自行安装并登录需要使用的 Codex、反重力或 DeepSeek Harness。
@@ -28,6 +29,7 @@ Agents Anywhere AA43 Windows 社区构建 3.0.1-aa43.2
    本功能需要 Windows 商店版 Codex、可用的 codex-native-relay、默认 Codex 数据目录和 AA 的端到端加密远程配对。
    电脑端 AA 使用内置连接器。将 Codex 命令设为商店版的可执行文件，或使用已支持的 AA 启动器。
    仅限已配对的 iOS 设备所有者。分享访问、标准保护、局域网直连和其他助手不在这次验证范围。
+   本次验证使用 @minhspark/codex-mcp-bridge 3.2.5 的 codex-native-relay，需在每台电脑单独配置。
    本安装包不会修改 Codex 配置或安装桌面桥接服务。缺少桥接时无法完成发送前的空闲检查。
 
    如果 AA 内的 Codex 仍在待命，先在 AA 打开一条已有的 Codex 对话。单看列表不会启动助手。
