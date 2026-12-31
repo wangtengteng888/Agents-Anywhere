@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### 会话创建与消息交付
+
+- Windows 社区候选版 AA43 支持已加密配对的 iPhone 在桌面 Codex 持锁时排队发送普通文字，审批留在电脑端。（[7040e804](https://github.com/wangtengteng888/Agents-Anywhere/commit/7040e804c85105ecde6f203b4d3133580c9860f0)）
+- 修复 AA43 中 Codex 已运行时新建的桌面对话仍需等待长时间才出现在电脑和 iPhone 列表的问题。（[7040e804](https://github.com/wangtengteng888/Agents-Anywhere/commit/7040e804c85105ecde6f203b4d3133580c9860f0)）
+- 修复 AA43 重开对话时，已结束或中断的轮次中用户已继续发言的旧问卷仍挡住输入区的问题。（[7040e804](https://github.com/wangtengteng888/Agents-Anywhere/commit/7040e804c85105ecde6f203b4d3133580c9860f0)）
+
 ## 3.0.1（2026-12-22）
 
 ### 升级须知

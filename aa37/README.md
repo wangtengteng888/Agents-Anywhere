@@ -1,4 +1,17 @@
-# AA37 Windows x64 社区构建
+# Agents Anywhere Windows x64 社区构建
+
+## AA43 本地候选版
+
+**桌面 Codex 保留写锁，原版 iPhone AA 可以在同一条对话排队发送普通文字。** 看到「桌面排队 · 审批回电脑」后发送一次即可。审批仍在电脑完成。需要加密远程配对的 iOS 所有者、Windows 商店版 Codex 和可用的 `codex-native-relay`。见[候选版安装与验收说明](INSTALL-AA43.zh-CN.txt)。
+
+3.0.1-aa43.2 还调整了两处显示行为。
+
+- AA 内的 Codex 已运行时，打开列表或保持订阅，AA 会检查近期新增的桌面对话。仅浏览列表不会唤醒待命的助手。
+- 已结束或中断的轮次中，如果用户已继续发言，先前的非阻塞问卷会从输入区收起。历史记录保留，当前提问和审批仍显示。
+
+本地候选版尚待真机验收。要构建 AA43，请在本分支的干净副本中进入 `aa37` 目录，使用下方相同的构建输入包和构建命令，跳过克隆 AA37 标签的步骤。下方公开下载链接仅提供 AA37。
+
+## AA37 Windows x64 社区构建
 
 **[与官方 v3.0.1 的差异、修复和操作图解](GUIDE.zh-CN.md)** · [English guide](GUIDE.en.md) · [下载 Windows x64 安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe)
 
@@ -22,7 +35,7 @@
 
 本版没有预设的项目重命名映射、设备配对或对话授权。部分显示修正依赖本机偏好。若对话显示只读，仍需原客户端释放写锁后才能接管。没有附带 frpc.exe，依赖它的端口预览不可用。通过官方更新升级可能覆盖本地修改。
 
-## 从源码构建
+## 从源码构建 AA37
 
 使用 Windows x64、Node.js 24、npm、Python 3.12、.NET Framework 4.x 的 x64 C# 编译器和 NSIS 3.13。建议将源码放在较短的本地路径。使用完整 Git 检出，避免自动换行转换影响入口文件校验。
 
