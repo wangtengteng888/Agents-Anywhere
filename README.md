@@ -1,15 +1,13 @@
 <!-- aa:block id="readme.aa37" -->
-## AA37 · Windows x64 社区版
+## AA43.2 · Windows x64 社区测试版
 
-[查看与官方 v3.0.1 的差异和操作图解](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa37/windows-x64/aa37/GUIDE.zh-CN.md) · [下载安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [发布说明与校验值](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
+[下载安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa43-win-x64.2/AA43-Windows-x64-Setup.exe) · [安装与校验](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa43-win-x64.2/aa37/INSTALL-AA43.zh-CN.txt) · [发布说明](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa43-win-x64.2) · [对应源码](https://github.com/wangtengteng888/Agents-Anywhere/tree/aa43-win-x64.2) · [保留版 AA37](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
 
-**电脑持锁，手机也能在同一条 Codex 对话里续写（AA28 / AA29 真机验证）。** 原版 iPhone App 将普通文字发给 AA，AA 把消息排入桌面 Codex 的队列。电脑无需关闭对话或释放写锁，手机无需点「接管」。回复自动同步到手机，审批仍在电脑上完成。
+**电脑上的 Codex 对话可以保持打开。** 在原版 iPhone AA 中进入同一条对话，看到「桌面排队 · 审批回电脑」后即可发送普通文字，无需点「接管」。电脑保留写锁并依次处理消息，回复同步到手机，审批仍在电脑完成。
 
-**AA37 公开版 3.0.1-aa37.1 未开放这条手机排队通道。** 验证仅覆盖指定配对和对话，普通配对不会启用该功能。
+使用此功能需要 Windows 商店版 Codex、可用的 `codex-native-relay` 和设备所有者的端到端加密远程配对。安装包不会自动安装桥接服务，每台电脑需单独配置。此功能已在两条真实对话中验证。AA37 公开版未开放手机排队。
 
-公开版可分别设置 Codex、反重力和 DSH NEXT 的启动方式，在原版 iPhone App 上先选模型再发消息。
-
-AA37 是个人维护的未签名版本。下方为上游项目介绍，其中的官网下载链接提供官方版。
+AA43.2 还会在 Codex 运行时更快地同步桌面新对话，收起已过时的非阻塞问卷，保留助手按需启动和手机选模。此社区版未经代码签名。下方为上游项目介绍及官方下载入口。
 <!-- /aa:block -->
 
 <!-- aa:block id="readme.hero" -->

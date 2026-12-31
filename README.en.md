@@ -1,15 +1,13 @@
 <!-- aa:block id="readme.aa37" -->
-## AA37 · Windows x64 Community Build
+## AA43.2 · Windows x64 community preview
 
-[Compare AA37 with upstream v3.0.1](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa37/windows-x64/aa37/GUIDE.en.md) · [Download the installer](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [Release notes and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
+[Download installer](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa43-win-x64.2/AA43-Windows-x64-Setup.exe) · [Release notes and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa43-win-x64.2) · [Source](https://github.com/wangtengteng888/Agents-Anywhere/tree/aa43-win-x64.2) · [Previous AA37 release](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
 
-**Continue a Codex conversation from your phone while the PC holds the write lock (AA28 / AA29 device tests).** AA queued plain text from the standard iPhone app for desktop Codex. The PC kept the conversation open. The phone received replies automatically without taking over. Approvals stayed on the PC.
+**Keep the conversation open in desktop Codex.** In the standard iPhone AA app, open the same conversation and look for “桌面排队 · 审批回电脑”. Send plain text without taking over. Desktop Codex keeps the write lock and processes queued messages. Replies sync to the phone. Handle approvals on the PC.
 
-**The public AA37 build (3.0.1-aa37.1) does not enable this phone queue.** The tests covered one designated pairing and conversation. Pairing alone does not enable the feature.
+This requires the Microsoft Store version of Codex, a working `codex-native-relay` on each PC and an end-to-end encrypted remote pairing as the device owner. The installer does not install the relay. We verified delivery in two conversations on a real iPhone. The public AA37 build does not enable this queue.
 
-In the public build, choose when Codex, Antigravity and DSH NEXT start. Select a model in the standard iPhone app before you send.
-
-AA37 is an unsigned community build. The upstream overview below links to official downloads.
+AA43.2 also refreshes new chats sooner while the Codex adapter is running, hides superseded nonblocking questions and retains on-demand startup and mobile model selection. This unsigned community preview is maintained independently. The upstream overview and official downloads follow.
 <!-- /aa:block -->
 
 <!-- aa:block id="readme.hero" -->
