@@ -3,7 +3,11 @@
 
 [查看与官方 v3.0.1 的差异和操作图解](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa37/windows-x64/aa37/GUIDE.zh-CN.md) · [下载安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [发布说明与校验值](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
 
-分别设置 Codex、反重力和 DSH NEXT 的启动方式，在原版 iPhone App 上先选模型再发消息。公开版没有开放同一条 Codex 对话的强制接管。
+**电脑持锁，手机也能在同一条 Codex 对话里续写（AA28 / AA29 真机验证）。** 原版 iPhone App 将普通文字发给 AA，AA 把消息排入桌面 Codex 的队列。电脑无需关闭对话或释放写锁，手机无需点「接管」。回复自动同步到手机，审批仍在电脑上完成。
+
+**AA37 公开版 3.0.1-aa37.1 未开放这条手机排队通道。** 验证仅覆盖指定配对和对话，普通配对不会启用该功能。
+
+公开版可分别设置 Codex、反重力和 DSH NEXT 的启动方式，在原版 iPhone App 上先选模型再发消息。
 
 AA37 是个人维护的未签名版本。下方为上游项目介绍，其中的官网下载链接提供官方版。
 <!-- /aa:block -->
