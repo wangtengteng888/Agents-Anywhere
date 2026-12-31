@@ -1,13 +1,45 @@
 <!-- aa:block id="readme.aa37" -->
-## AA43.2 · Windows x64 社区测试版
+## Agents Anywhere AA43.2 · 用 iPhone 继续电脑上的 Codex 对话
 
-[下载安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa43-win-x64.2/AA43-Windows-x64-Setup.exe) · [安装与校验](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa43-win-x64.2/aa37/INSTALL-AA43.zh-CN.txt) · [发布说明](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa43-win-x64.2) · [对应源码](https://github.com/wangtengteng888/Agents-Anywhere/tree/aa43-win-x64.2) · [保留版 AA37](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
+**手机能看历史，却提示「当前对话正被其他 Codex 占用」？** 在官方 v3.0.1 中，即使桌面 Codex 已经回复，它仍可能占用这条对话。AA43.2 把手机发来的文字放进桌面 Codex 的消息队列。电脑无需释放对话，手机也不用点「接管」。改动都在 Windows 端，iPhone 沿用原版 App。
 
-**电脑上的 Codex 对话可以保持打开。** 在原版 iPhone AA 中进入同一条对话，看到「桌面排队 · 审批回电脑」后即可发送普通文字，无需点「接管」。电脑保留写锁并依次处理消息，回复同步到手机，审批仍在电脑完成。
+[下载 Windows x64 社区测试版](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa43-win-x64.2/AA43-Windows-x64-Setup.exe) · [安装与校验](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa43-win-x64.2/aa37/INSTALL-AA43.zh-CN.txt) · [发布说明](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa43-win-x64.2) · [对应源码](https://github.com/wangtengteng888/Agents-Anywhere/tree/aa43-win-x64.2) · [English](README.en.md)
 
-使用此功能需要 Windows 商店版 Codex、可用的 `codex-native-relay` 和设备所有者的端到端加密远程配对。安装包不会自动安装桥接服务，每台电脑需单独配置。此功能已在两条真实对话中验证。AA37 公开版未开放手机排队。
+### 为什么不用解锁？
 
-AA43.2 还会在 Codex 运行时更快地同步桌面新对话，收起已过时的非阻塞问卷，保留助手按需启动和手机选模。此社区版未经代码签名。下方为上游项目介绍及官方下载入口。
+Codex 用**写锁**保证同一时间只有一个客户端能写入对话。**接管**会改变谁能写入，原客户端要先释放写锁。**排队**只传递消息，桌面 Codex 保留写锁，在原对话里处理并回复。
+
+![上方为官方 v3.0.1 的接管流程，手机只读时需要电脑先释放对话。下方为 AA43.2 的排队流程，电脑保留写锁、处理消息，再把回复同步到手机。](docs/images/aa43-queue-zh.png)
+
+**例如，你在电脑上让 Codex 列出三个方案。** 出门后，在 iPhone 上打开同一条对话，看到「桌面排队 · 审批回电脑」，就可以发「展开第二个方案」。等回复同步后，回到电脑还能接着说「把它整理成清单」。整个过程无需点「接管」。
+
+- **想继续聊天**，等桌面 Codex 空闲、手机出现排队提示后发送一次普通文字。排队需要时间，遇到审批请回电脑处理。
+- **想让 AA 直接接管**，仍要先在原客户端关闭或释放该对话。最小化窗口不会释放写锁。若显示「结果待核实，勿重发」，先到电脑查看原对话。
+
+### 比官方 v3.0.1 多了什么？
+
+| 使用场景 | [官方 v3.0.1](https://github.com/anywhere-labs/Agents-Anywhere/tree/ad2a92726e3576d47e7ef4220f7e3b3c947d32c4) | AA43.2 社区测试版 |
+| --- | --- | --- |
+| 桌面 Codex 占用对话 | 手机可能只读，需要先释放才能接管 | 手机可排队发文字。上一条完成后，还能切换到另一条符合条件的对话 |
+| 启动 AA | 尝试启动已启用且可用的助手 | 新配置下，Codex、反重力和 DSH NEXT 默认按需启动。NEXT 还可设为「仅连接」 |
+| 在 iPhone 新建 DeepSeek Harness 对话 | 助手未运行时，可能看不到模型列表 | 点「按需选模型」→「启动并加载模型」，发第一条消息前就能选模型 |
+
+### 修复了哪些问题？
+
+| 原来遇到的情况 | 现在的处理方式 |
+| --- | --- |
+| 电脑刚建的 Codex 对话，AA 列表迟迟不显示 | AA 内的 Codex 运行时，进入列表会检查新对话。留在列表里也会自动检查 |
+| 继续聊天后，历史问卷又挡住输入区 | 如果那一轮已结束或中断，且你后来又发了消息，AA 会收起无需作答就能继续的旧问卷。新提问和审批仍会显示 |
+| 项目改名后，旧对话仍显示在原目录 | 能核实归属时，按新项目显示。文件和对话的实际工作目录保持原样 |
+| 商店更新 Codex 后，AA 找不到旧路径 | 尝试从当前 Windows 用户注册的商店包重新定位 Codex |
+
+[AA37 公开版](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1) 已支持按需启动、选模和部分显示修正。**AA43.2 首次向符合条件的配对开放手机排队**，并改进新对话同步和旧问卷处理。已用原版 iPhone 在两条桌面对话中验证交替收发和切换。
+
+### 安装前请确认
+
+手机排队要求设备所有者使用端到端加密远程配对。电脑需保持在线，使用 Windows 商店版 Codex、默认数据目录和 AA 内置连接器。**每台电脑还要单独配置 `codex-native-relay`**，安装包不会自动安装它。共享访问、局域网直连和附件不支持这条排队通道。
+
+这是未签名的社区测试版，未附带 `frpc.exe`，依赖它的端口预览不可用。下方是上游项目介绍，官网下载链接提供官方版。
 <!-- /aa:block -->
 
 <!-- aa:block id="readme.hero" -->
