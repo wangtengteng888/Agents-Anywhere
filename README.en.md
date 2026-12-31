@@ -1,13 +1,45 @@
 <!-- aa:block id="readme.aa37" -->
-## AA43.2 · Windows x64 community preview
+## Agents Anywhere AA43.2 · Continue a desktop Codex chat on iPhone
 
-[Download installer](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa43-win-x64.2/AA43-Windows-x64-Setup.exe) · [Release notes and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa43-win-x64.2) · [Source](https://github.com/wangtengteng888/Agents-Anywhere/tree/aa43-win-x64.2) · [Previous AA37 release](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
+**Can you read your Codex chat on iPhone but not send the next message?** In upstream v3.0.1, this can happen when the PC holds the write lock. Desktop Codex can keep the conversation locked even after it replies. **AA43.2 queues your phone’s next message for desktop Codex, so you can keep chatting without going back to your PC to release the conversation.** The changes run on Windows. Keep the standard iPhone app.
 
-**Keep the conversation open in desktop Codex.** In the standard iPhone AA app, open the same conversation and look for “桌面排队 · 审批回电脑”. Send plain text without taking over. Desktop Codex keeps the write lock and processes queued messages. Replies sync to the phone. Handle approvals on the PC.
+[Download the Windows x64 preview](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa43-win-x64.2/AA43-Windows-x64-Setup.exe) · [Setup guide in Chinese](https://github.com/wangtengteng888/Agents-Anywhere/blob/aa43-win-x64.2/aa37/INSTALL-AA43.zh-CN.txt) · [Release notes and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa43-win-x64.2) · [Source](https://github.com/wangtengteng888/Agents-Anywhere/tree/aa43-win-x64.2) · [简体中文](README.zh-CN.md)
 
-This requires the Microsoft Store version of Codex, a working `codex-native-relay` on each PC and an end-to-end encrypted remote pairing as the device owner. The installer does not install the relay. We verified delivery in two conversations on a real iPhone. The public AA37 build does not enable this queue.
+### Why can I send without unlocking?
 
-AA43.2 also refreshes new chats sooner while the Codex adapter is running, hides superseded nonblocking questions and retains on-demand startup and mobile model selection. This unsigned community preview is maintained independently. The upstream overview and official downloads follow.
+Only one client can write to a Codex conversation at a time. This is the **write lock**. For a takeover, the original client has to release the lock first. With queuing, AA passes the text to desktop Codex, which keeps the lock and replies in the original conversation.
+
+![Top row shows a read-only phone waiting for the PC to release a chat before AA can take over. Bottom row shows AA43.2 queuing phone text for desktop Codex and syncing the reply back to the phone.](docs/images/aa43-queue-en.png)
+
+**For example, ask Codex for three options on your PC.** Later, open the same chat on your iPhone. When you see “桌面排队 · 审批回电脑”, send “Tell me more about option two.” Once the reply syncs, you can continue on your PC with “Turn that into a checklist.” You never need to tap Take over.
+
+- **To continue chatting**, wait for desktop Codex to be idle and the queue label to appear. Send plain text once. Processing can take time. Handle approvals on the PC.
+- **To give AA direct control**, close or release the conversation in the original client first. Minimizing the window keeps the lock. If delivery is uncertain, check the original chat before sending again.
+
+### What changes compared with upstream v3.0.1?
+
+| When you… | [Upstream v3.0.1](https://github.com/anywhere-labs/Agents-Anywhere/tree/ad2a92726e3576d47e7ef4220f7e3b3c947d32c4) | AA43.2 preview |
+| --- | --- | --- |
+| Open a chat locked by desktop Codex | The phone may be read-only until the PC releases the chat for takeover | Queue text from the phone. After delivery completes, switch to another eligible chat |
+| Start AA | AA tries to start enabled, available agents | Fresh setups start Codex, Antigravity and DSH NEXT on demand. NEXT also has a connect-only mode |
+| Start a DeepSeek Harness chat on iPhone | The model list may be missing while the agent is idle | Choose “按需选模型” → “启动并加载模型” to pick a model before sending a first message |
+
+### What’s fixed?
+
+| Symptom | How AA43.2 handles it |
+| --- | --- |
+| New desktop Codex chats take a long time to appear | With the Codex adapter running, AA checks for new chats when you open the list or keep it open |
+| Old questions cover the composer again | AA hides a nonblocking form if its turn ended or was interrupted and you sent a later message. New questions and approvals remain visible |
+| Chats stay under an old project path after a rename | AA groups chats under the new project when it can verify the match. Files and working directories stay in place |
+| A Store update breaks the saved Codex path | AA tries to locate Codex through the Store package registered to the current Windows user |
+
+[Public AA37](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1) already included on-demand startup, model selection and some display fixes. **AA43.2 opens the phone queue to eligible pairings** and improves chat discovery and handling of old questions. Tests on a real iPhone covered alternating sends and switching between two desktop conversations.
+
+### Before installing
+
+Phone queuing requires an owner pairing over an end-to-end encrypted remote connection. Keep the PC online and use Microsoft Store Codex, its default data directory and AA’s bundled connector. **Configure `codex-native-relay` separately on each PC.** The installer does not install it. Shared access, direct LAN connections and attachments are outside this queue’s scope.
+
+This unsigned community preview omits `frpc.exe`, so port previews that depend on it are unavailable. The upstream overview and official download links follow.
 <!-- /aa:block -->
 
 <!-- aa:block id="readme.hero" -->
