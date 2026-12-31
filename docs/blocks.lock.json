@@ -637,6 +637,18 @@
         "sha256": "4a16318bfe6f4a03"
       }
     },
+    "readme.aa37": {
+      "zh-CN": {
+        "file": "README.md",
+        "line": 1,
+        "sha256": "2f7239a39a7eadfe"
+      },
+      "en": {
+        "file": "README.en.md",
+        "line": 1,
+        "sha256": "af94b18f4f241b1e"
+      }
+    },
     "readme.agents": {
       "zh-CN": {
         "file": "README.md",

@@ -1,3 +1,13 @@
+<!-- aa:block id="readme.aa37" -->
+## AA37 · Windows x64 Community Build
+
+[Compare AA37 with upstream v3.0.1](aa37/GUIDE.en.md) · [Download the installer](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [Release notes and checksums](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
+
+Choose when Codex, Antigravity and DSH NEXT start. Select a model in the standard iPhone app before you send. AA37 cannot take over a locked Codex conversation.
+
+AA37 is an unsigned community build. The upstream overview below links to official downloads.
+<!-- /aa:block -->
+
 <!-- aa:block id="readme.hero" -->
 <p align="center">
   <a href="https://www.agents-anywhere.com/en/download"><img src="docs/images/readme-hero-en.webp" alt="Agents Anywhere: an open-source agent workbench across your devices, showing the macOS three-pane workspace on MacBook Pro paired with iPhone Duo unfolded, with 19 built-in agents." width="100%"></a>

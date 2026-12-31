@@ -1,3 +1,13 @@
+<!-- aa:block id="readme.aa37" -->
+## AA37 · Windows x64 社区版
+
+[查看与官方 v3.0.1 的差异和操作图解](aa37/GUIDE.zh-CN.md) · [下载安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe) · [发布说明与校验值](https://github.com/wangtengteng888/Agents-Anywhere/releases/tag/aa37-win-x64.1)
+
+分别设置 Codex、反重力和 DSH NEXT 的启动方式，在原版 iPhone App 上先选模型再发消息。公开版没有开放同一条 Codex 对话的强制接管。
+
+AA37 是个人维护的未签名版本。下方为上游项目介绍，其中的官网下载链接提供官方版。
+<!-- /aa:block -->
+
 <!-- aa:block id="readme.hero" -->
 <p align="center">
   <a href="https://www.agents-anywhere.com/download"><img src="docs/images/readme-hero-zh.webp" alt="Agents Anywhere：跨设备的开源 Agent 工作台，展示 MacBook Pro 三栏工作区与 iPhone Duo 折叠屏展开态，内置 19 款主流 Agent。" width="100%"></a>

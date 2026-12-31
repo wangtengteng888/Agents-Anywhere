@@ -1,5 +1,11 @@
 # AA37 Windows x64 社区构建
 
+**[与官方 v3.0.1 的差异、修复和操作图解](GUIDE.zh-CN.md)** · [English guide](GUIDE.en.md) · [下载 Windows x64 安装包](https://github.com/wangtengteng888/Agents-Anywhere/releases/download/aa37-win-x64.1/AA37-Windows-x64-Setup.exe)
+
+可以按需启动 Codex、反重力和 DSH NEXT，在原版 iPhone App 上先加载模型再发消息。若希望自行打开 NEXT，可在托盘选择「仅连接」。更改在下次启动 AA 时生效。
+
+![在 Windows 托盘分别选择助手启动方式](images/startup.png)
+
 本分支基于 [Agents Anywhere v3.0.1](https://github.com/anywhere-labs/Agents-Anywhere/tree/ad2a92726e3576d47e7ef4220f7e3b3c947d32c4)。AA37 维护者修改了 connector-v3 和 desktop-v3，增加 Windows 端按需启动、首次发消息前加载模型、历史提问和项目归属相关处理。原始许可证和版权声明见仓库根目录。本版本由个人维护，未获上游签名或背书。
 
 ## 部署
