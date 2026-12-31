@@ -657,7 +657,7 @@ export class ConnectorSupervisor extends EventEmitter {
       }
       if (this.#child !== child) throw new Error("Connector exited during startup");
       if (env.AA_WINDOWS_RECOVERY_THREAD !== recoveryThread(this.dataDir) ||
-          ((env.AA_WINDOWS_RECOVERY_THREAD || env.AA_WINDOWS_PAIRED_SHA256) &&
+          ((env.AA_WINDOWS_RECOVERY_THREAD || env.AA_WINDOWS_PAIRED_SHA256 || env.AA_PHONE_QUEUE) &&
             (status.pid !== child.pid || path.relative(this.dataDir, status.data_dir) !== "")))
         throw new QueueRecoveryBlocked("恢复期间队列或进程发生变化");
       this.#adminMesh = mesh;

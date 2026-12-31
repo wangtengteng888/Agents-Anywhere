@@ -5,18 +5,18 @@ SetCompressor /SOLID zlib
 SetCompress force
 !include "MUI2.nsh"
 !include "x64.nsh"
-!define APP "Agents Anywhere AA37"
-!define DEST "$LOCALAPPDATA\Programs\AgentsAnywhere-AA37"
-!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentsAnywhere-AA37"
-!define SHORT "Agents Anywhere AA37.lnk"
-Name "Agents Anywhere AA37 本地修正版"
-OutFile "release\AA37-Windows-x64-Setup.exe"
-VIProductVersion "3.0.1.37"
-VIAddVersionKey "ProductName" "Agents Anywhere AA37"
-VIAddVersionKey "FileDescription" "AA37 Windows x64 · 个人本地构建"
-VIAddVersionKey "FileVersion" "3.0.1.37"
+!define APP "Agents Anywhere AA43"
+!define DEST "$LOCALAPPDATA\Programs\AgentsAnywhere-AA43"
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentsAnywhere-AA43"
+!define SHORT "Agents Anywhere AA43.lnk"
+Name "Agents Anywhere AA43 本地修正版"
+OutFile "release\AA43-Windows-x64-Setup.exe"
+VIProductVersion "3.0.1.43"
+VIAddVersionKey "ProductName" "Agents Anywhere AA43"
+VIAddVersionKey "FileDescription" "AA43 Windows x64 · 个人本地构建"
+VIAddVersionKey "FileVersion" "3.0.1.43"
 VIAddVersionKey "LegalCopyright" "Agents Anywhere Contributors · Apache-2.0"
-!define MUI_WELCOMEPAGE_TITLE "安装 Agents Anywhere AA37"
+!define MUI_WELCOMEPAGE_TITLE "安装 Agents Anywhere AA43"
 !define MUI_WELCOMEPAGE_TEXT "个人本地修正版，仅供 Windows x64 当前用户。$\r$\n$\r$\n请先从托盘退出其他版本。各版本共享此用户的 AA 数据。安装程序不会导入账号或配对。$\r$\n$\r$\n安装位置$\r$\n${DEST}$\r$\n$\r$\n安装后从桌面打开，在新电脑上自行登录和配对。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "work\app\AA-LICENSE.txt"
@@ -55,7 +55,7 @@ Function .onInit
   ${OrIf} $1 != ""
   ${OrIf} ${FileExists} "$DESKTOP\${SHORT}"
   ${OrIf} ${FileExists} "$SMPROGRAMS\${SHORT}"
-    MessageBox MB_ICONSTOP "AA37 的安装位置或快捷方式已存在。请先核对旧安装，程序不会覆盖它。" /SD IDOK
+    MessageBox MB_ICONSTOP "AA43 的安装位置或快捷方式已存在。请先核对旧安装，程序不会覆盖它。" /SD IDOK
     SetErrorLevel 4
     Abort
   ${EndIf}
@@ -65,12 +65,12 @@ Section
   ClearErrors
   !include "install.nsh"
   SetOutPath "$INSTDIR"
-  WriteUninstaller "$INSTDIR\Uninstall-AA37.exe"
+  WriteUninstaller "$INSTDIR\Uninstall-AA43.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "${APP} (本地修正版)"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "3.0.1-aa37.1"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "3.0.1-aa43.2"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\Agents Anywhere.exe"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall-AA37.exe"'
+  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall-AA43.exe"'
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "EstimatedSize" 487310
@@ -88,7 +88,7 @@ Function un.onInit
   ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
   ${If} $INSTDIR != "${DEST}"
   ${OrIf} $0 != "$INSTDIR"
-    MessageBox MB_ICONSTOP "无法核实 AA37 的安装位置，已停止卸载。" /SD IDOK
+    MessageBox MB_ICONSTOP "无法核实 AA43 的安装位置，已停止卸载。" /SD IDOK
     SetErrorLevel 6
     Abort
   ${EndIf}
@@ -98,7 +98,7 @@ Function un.onInit
   System::Call 'kernel32::CreateFileW(w "$INSTDIR\Agents Anywhere.exe", i 0x80000000, i 0, p 0, i 3, i 0, p 0) p.r1'
   ${If} $1 == -1
   ${AndIf} ${FileExists} "$INSTDIR\Agents Anywhere.exe"
-    MessageBox MB_ICONSTOP "请从托盘退出 AA37 后再卸载。" /SD IDOK
+    MessageBox MB_ICONSTOP "请从托盘退出 AA43 后再卸载。" /SD IDOK
     SetErrorLevel 7
     Abort
   ${EndIf}
@@ -109,12 +109,12 @@ Section "Uninstall"
   ClearErrors
   !include "uninstall.nsh"
   IfErrors 0 +4
-    MessageBox MB_ICONSTOP "部分文件未移除。请确认已经退出 AA37 后重试。" /SD IDOK
+    MessageBox MB_ICONSTOP "部分文件未移除。请确认已经退出 AA43 后重试。" /SD IDOK
     SetErrorLevel 8
     Abort
   Delete "$DESKTOP\${SHORT}"
   Delete "$SMPROGRAMS\${SHORT}"
   DeleteRegKey HKCU "${KEY}"
-  Delete "$INSTDIR\Uninstall-AA37.exe"
+  Delete "$INSTDIR\Uninstall-AA43.exe"
   RMDir "$INSTDIR"
 SectionEnd

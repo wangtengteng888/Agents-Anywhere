@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 // Never learn trusted hashes from the candidate on startup.
 const ENTRY = "c3a71cecc1623559b4e04f61182b12a43dd186c8202ba0f3a7d2cc506aa10c57";
 const BUNDLE = "80cc7f25865394a7f01fae3d3db191aa6432260cc9449cac52ae29a9831743b9";
+const OWNER_HASH = "ffa5827a5459056a398c6d10e6934177a23f35ff4fd9a0bda60cc8a20a703538";
+const BRIDGE_HASH = "20d6a6ceb331fa7efd2a85cf58dc0e297b5a4f359e029bbb11597b0d8fa221d3";
 const pinKey = "windows-desktop-queue-v1";
 const prefix = "codex-queue-v1:";
 const sha = (input: Buffer | string) => createHash("sha256").update(input).digest("hex");
@@ -72,9 +74,22 @@ function checkedFile(file: string, digest: string) {
 
 export function prepareQueueRecovery(dir: string, entry: string, exec: string, env: NodeJS.ProcessEnv, paired?: string) {
   for (const key of Object.keys(env)) {
-    if (["AA_WINDOWS_RECOVERY_THREAD","AA_WINDOWS_PAIRED_SHA256"].includes(key.toUpperCase())) delete env[key];
+    if (["AA_WINDOWS_RECOVERY_THREAD","AA_WINDOWS_PAIRED_SHA256","AA_PHONE_QUEUE"].includes(key.toUpperCase())) delete env[key];
   }
   const thread = recoveryThread(dir);
+  if (paired===undefined && process.platform==="win32" && process.arch==="x64") {
+    try {
+      const root=process.env.USERPROFILE;
+      const dist=path.join(path.dirname(entry),"dist");
+      if (root && env.USERPROFILE===root && path.relative(dir,path.join(root,".agents-anywhere","connector-v3"))==="" &&
+          (!env.CODEX_HOME || path.relative(env.CODEX_HOME,path.join(root,".codex"))==="") &&
+          path.relative(exec,process.execPath)==="" && path.basename(entry)==="desktop-entry.mjs" &&
+          checkedFile(entry,ENTRY) && checkedFile(path.join(dist,"src/cli-bundle.mjs"),BUNDLE) &&
+          checkedFile(path.join(dist,"QueueOwner.exe"),OWNER_HASH) &&
+          checkedFile(path.join(dist,"src/native/win32-x64/bridge-native.exe"),BRIDGE_HASH))
+        env.AA_PHONE_QUEUE="1";
+    } catch { /* Normal startup remains available without a verified queue host. */ }
+  }
   if (!thread && paired===undefined) return;
   try {
     if (!path.isAbsolute(entry) || path.basename(entry) !== "desktop-entry.mjs" ||
@@ -94,8 +109,8 @@ export function prepareQueueRecovery(dir: string, entry: string, exec: string, e
     const dist=path.join(path.dirname(entry),"dist");
     if (process.platform!=="win32" || !paired || !/^[a-f0-9]{64}$/.test(paired) ||
         !checkedFile(path.join(dir,"desktop-paired.json"), paired) ||
-        !checkedFile(path.join(dist,"QueueOwner.exe"),"ffa5827a5459056a398c6d10e6934177a23f35ff4fd9a0bda60cc8a20a703538") ||
-        !checkedFile(path.join(dist,"src/native/win32-x64/bridge-native.exe"),"20d6a6ceb331fa7efd2a85cf58dc0e297b5a4f359e029bbb11597b0d8fa221d3"))
+        !checkedFile(path.join(dist,"QueueOwner.exe"),OWNER_HASH) ||
+        !checkedFile(path.join(dist,"src/native/win32-x64/bridge-native.exe"),BRIDGE_HASH))
       throw Error();
     const profile=process.env.USERPROFILE;
     if (!profile || !path.isAbsolute(profile) || !env.USERPROFILE ||

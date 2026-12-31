@@ -19,7 +19,7 @@ with zipfile.ZipFile(archive) as z:
     z.extractall('work')
 run('node','compile.mjs')
 tests=sorted(str(p) for p in Path('.').glob('*.test.mjs'))
-for area,names in [('connector','codex-store codex-desktop-queue codex-watch-monitor handoff-presence'),
+for area,names in [('connector','codex-store codex-phone-route codex-handoff-lab codex-desktop-queue codex-watch-monitor handoff-presence'),
                    ('desktop','paired-session queue-recovery')]:
     tests.extend(f'work/{area}-v3/dist/tests/{name}.test.js' for name in names.split())
 run('node','--test','--test-reporter=spec',*tests)

@@ -36,7 +36,7 @@ if __name__=='__main__':
         Path(k+'.nsh').write_text('\n'.join(data)+'\n',encoding='utf-8-sig')
     Path('release').mkdir(exist_ok=True)
     subprocess.run([os.environ.get('MAKENSIS','makensis.exe'),'/V2','/INPUTCHARSET','UTF8','aa37.nsi'],check=True)
-    out=Path('release/AA37-Windows-x64-Setup.exe')
+    out=Path('release/AA43-Windows-x64-Setup.exe')
     digest=hashfile(out)
     print(out,out.stat().st_size,digest)
     out.with_suffix('.exe.sha256').write_text(digest+'  '+out.name+'\n',encoding='ascii')

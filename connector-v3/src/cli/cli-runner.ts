@@ -972,6 +972,12 @@ async function runServe(
         !/^[a-f0-9]{64}$/.test(sha)) throw Error("Invalid isolated Windows queue options");
   }
 
+  const phoneQueue = io.env.AA_PHONE_QUEUE==="1" && process.platform==="win32" && process.arch==="x64" &&
+    isRpc && shutdownOnStdinClose && !replace && !io.aa23 && !io.hostOptions && !sha && !paired &&
+    channel==="release" && !!lastVal(parsed,"data-dir")?.trim() && !hostOpt && portOpt===undefined &&
+    mcpPortOpt===undefined && serverOpt===undefined && deviceNameOpt===undefined;
+  delete io.env.AA_PHONE_QUEUE;
+  delete process.env.AA_PHONE_QUEUE;
   const m = io.aa23;
   if (m && (process.platform !== "win32" || !isRpc || !replace || !shutdownOnStdinClose ||
       sha !== undefined || io.hostOptions || channel !== "release" || serverOpt || deviceNameOpt ||
@@ -1001,7 +1007,7 @@ async function runServe(
       if (!host) return;
       // Same fence for maintenance expiry, manual handback and normal shutdown.
       // An unknown receipt cannot be treated as success or retried on a timer.
-      if ((m || sha || paired) && host.hub) {
+      if ((m || sha || paired || phoneQueue) && host.hub) {
         const result=await drainForShutdown(host.hub);
         if(result==="unconfirmed") {
           unconfirmed=true;
@@ -1011,7 +1017,7 @@ async function runServe(
       await host.stop();
     };
     void stopAfterDrain()
-      .catch(() => { if (m || sha || paired) unconfirmed=true; })
+      .catch(() => { if (m || sha || paired || phoneQueue) unconfirmed=true; })
       .finally(() => resolveDone());
   };
 
@@ -1023,6 +1029,7 @@ async function runServe(
     expectedQueueRecovery: recovery,
     desktopQueueSha: m?.sha ?? sha ?? paired,
     pairedQueue: paired !== undefined,
+    phoneQueue,
     ...(m ? { maintenancePin: m.pin } : {}),
     ...(hostOpt !== undefined ? { host: hostOpt } : {}),
     ...(portOpt !== undefined ? { port: portOpt } : {}),

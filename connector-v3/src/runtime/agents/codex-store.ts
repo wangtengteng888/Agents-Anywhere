@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 const storeCli =
   /^[a-z]:\\(?:Program Files\\)?WindowsApps\\OpenAI\.Codex_\d+\.\d+\.\d+\.\d+_(?:x64|arm64)__2p2nqsd0c76g0\\app\\resources\\codex\.exe$/i;
 
-async function registeredPackage(): Promise<string | undefined> {
+export async function registeredPackage(): Promise<string | undefined> {
   if (process.platform !== "win32" || !process.env.SystemRoot) return;
   const ps = win32.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   // Fixed query for the current user. Never interpolate a configured command into PowerShell.

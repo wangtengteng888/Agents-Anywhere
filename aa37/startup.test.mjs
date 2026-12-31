@@ -147,3 +147,43 @@ test('empty composer preflight without explicit selections uses cache, including
  }
  assert.deepEqual(calls,[])
 })
+for(const platform of ['desktop','ios'])test(platform+' sees an external Codex conversation on the next tick',async t=>{
+ const {DatabaseSync}=await import('node:sqlite')
+ const {hub,clock,dir,calls}=lab(t,{},platform)
+ const sqlite=new DatabaseSync(join(dir,'state_5.sqlite'))
+ t.after(()=>sqlite.close())
+ sqlite.exec("create table threads(id text primary key,source text,created_at integer,archived integer)")
+ hub.start()
+ await hub.ensureStarted('codex')
+ await pause(50)
+ const handler=hub.runtimes.get('codex').process.handler
+ const ctl=new AbortController()
+ const it=hub.watchSessions({summary_only:true,cwd:dir},{signal:ctl.signal})
+ const id='01234567-1234-4321-8765-0123456789ab'
+ let reads=0
+ try {
+  await it.next()
+  sqlite.prepare("insert into threads values(?,'vscode',1,0)").run(id)
+  handler.getSessions=async()=>{reads++;return {sessions:[{id,cwd:dir,title:'PC1',agent:{id:'codex'},status:'idle',capabilities:{},created_at:new Date().toISOString(),updated_at:new Date().toISOString(),actions:[],commands:[],selections:[]}]}}
+  clock.now+=10000;hub.refreshTick();await pause(60)
+  assert.equal(reads,1)
+  const timer=setTimeout(()=>ctl.abort(),2000)
+  let pushed=false
+  try {
+   for(let i=0;i<10;i++){
+    const {done,value}=await it.next()
+    if(done)break
+    if(value.type==='session_upsert' && value.session.id==='codex:'+id){
+     pushed=true
+     break
+    }
+   }
+  } finally {clearTimeout(timer)}
+  assert.ok(pushed,'existing project stream must deliver the new chat before a manual refresh')
+  const result=await hub.getSessions({summary_only:true,cwd:dir},{})
+  assert.ok(result.sessions.some(s=>s.id==='codex:'+id))
+  clock.now+=10000;hub.refreshTick();await pause(60)
+  assert.equal(reads,1)
+  assert.deepEqual(calls.map(c=>c.id),['codex'])
+ }finally{await it.return()}
+})

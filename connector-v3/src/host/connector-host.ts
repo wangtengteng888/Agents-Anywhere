@@ -207,6 +207,7 @@ export interface ConnectorHostOptions {
   desktopQueueSha?: string;
   maintenancePin?: Buffer;
   pairedQueue?: boolean;
+  phoneQueue?: boolean;
   hubOptions?: Partial<MultiAgentAapHubOptions>;
   sasOptions?: Partial<SasPairingManagerOptions>;
   /** Presence heartbeats to `aa.v3.Control` (default on while online). */
@@ -370,7 +371,7 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
   #queueSignals = new WeakMap<AbortSignal, AbortSignal>();
   #liveSignal(id: string) {
     const signal = this.remoteConnected ? this.#gate.existingTunnelSignal(id) : undefined;
-    if (!signal || !this.options.desktopQueueSha) return signal;
+    if (!signal || (!this.options.desktopQueueSha && !this.options.phoneQueue)) return signal;
     let current = this.#queueSignals.get(signal);
     if (!current) {
       current = AbortSignal.any([signal, this.#queueEpoch.signal]);
@@ -631,6 +632,9 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
         if (this.options.expectedQueueRecovery !== undefined &&
             trial?.quarantinedThread !== this.options.expectedQueueRecovery)
           throw Error("AA_QUEUE: recovery binding changed");
+        const phone = this.options.phoneQueue && !this.options.desktopQueueSha && this.hostMode==="rpc" &&
+          !this.options.agentHandlerFactory && !this.options.hubOptions
+          ? (await import("./windows-phone-queue.js")).windowsPhoneResolver(this.#stateDb,this.dataDir) : undefined;
         if (trial) this.#log("info", trial.quarantinedThread
           ? "Unresolved Windows queue submission: affected thread read-only"
           : "Windows desktop queue guard enabled");
@@ -651,7 +655,8 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
           ...(this.#telemetry ? { telemetry: this.#telemetry } : {}),
           ...(this.options.agentHandlerFactory ? { handlerFactory: this.options.agentHandlerFactory } : {}),
           ...(this.options.hubOptions ?? {}),
-          ...(trial ? {codexWatchTrial: trial} : {}),
+          ...(phone ? {codexWatchTrial:{mode:"release" as const,trace:()=>{},phoneResolver:phone,
+            quarantinedThread:trial?.quarantinedThread}} : trial ? {codexWatchTrial:trial} : {}),
           watchTunnel: id => this.#liveSignal(id),
         });
 
@@ -2425,7 +2430,7 @@ export class ConnectorHost implements LocalAdminController, DeviceAdminControlle
   }
 
   async #disconnectRemoteInternal(): Promise<void> {
-    if (this.options.desktopQueueSha) {
+    if (this.options.desktopQueueSha || this.options.phoneQueue) {
       this.#queueEpoch.abort();
       this.#queueEpoch = new AbortController();
       // Keep pre-disconnect keys mapped to their aborted combined signals.

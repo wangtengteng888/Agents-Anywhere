@@ -4,7 +4,10 @@ import type { LabHandoff } from "./codex-handoff-lab.js";
 
 import { DesktopQueue, type DesktopQueueTarget } from "./codex-desktop-queue.js";
 
+import { PhoneRoute,type PhoneResolver } from "./codex-phone-route.js";
+
 export interface WatchTrial {
+  phoneResolver?:PhoneResolver;
   desktopQueue?: DesktopQueueTarget;
   quarantinedThread?: string;
   mode: "observe" | "release";
@@ -27,25 +30,35 @@ export class CodexWatchMonitor {
   private readonly released = new Map<string, Confirmation>();
   private readonly grants = new Map<string, () => boolean>();
   private readonly timer?: ReturnType<typeof setInterval>;
-  readonly queue?: DesktopQueue;
-  readonly protectedId?: string;
+  private readonly fixedQueue?: DesktopQueue;
+  private readonly fixedId?: string;
+  readonly phone?:PhoneRoute;
+  get queue(){return this.fixedQueue ?? this.phone?.queue;}
+  get protectedId(){return this.fixedId ?? this.phone?.protectedId;}
   private stopped = false;
   private firstUsed = false;
 
   constructor(private readonly trial: WatchTrial, private readonly db: StateDb,
     private readonly tunnel: (tid: string) => AbortSignal | undefined,
     private readonly now: () => number = () => performance.now(), manualClock = false) {
+    if(trial.phoneResolver){
+      if(trial.desktopQueue || trial.mode!=="release" || trial.iosReloadTrial || trial.firstPcThread)
+        throw Error("Invalid phone queue mode");
+      this.phone=new PhoneRoute(db,trial.phoneResolver,trial.quarantinedThread);
+      if(!manualClock)this.timer=setInterval(()=>void this.sweep(),2000).unref();
+      return;
+    }
     if (trial.quarantinedThread) {
       if (trial.desktopQueue || trial.mode !== "release" || trial.iosReloadTrial || trial.firstPcThread)
         throw Error("Quarantine cannot be combined with takeover or queueing");
-      this.protectedId = "codex:" + trial.quarantinedThread;
+      this.fixedId = "codex:" + trial.quarantinedThread;
       return;
     }
     if (trial.desktopQueue) {
       if (trial.mode !== "release" || trial.iosReloadTrial || trial.firstPcThread)
         throw Error("Queue trial requires the guarded adapter without takeover");
-      this.queue = new DesktopQueue(db, trial.desktopQueue);
-      this.protectedId = this.queue.id;
+      this.fixedQueue = new DesktopQueue(db, trial.desktopQueue);
+      this.fixedId = this.fixedQueue.id;
     }
     if (!manualClock) this.timer = setInterval(() => void this.sweep(), 2000).unref();
   }
@@ -87,6 +100,7 @@ export class CodexWatchMonitor {
   }
 
   watch(id: string, caller?: CallerIdentity, signal?: AbortSignal) {
+    if(this.phone)return this.phone.watch(id,caller,signal,this.guard(caller));
     if (this.stopped || !id.startsWith("codex:") || (this.protectedId && this.queue?.id !== id)) return;
     if (this.queue?.id === id) {
       const queue = this.queue;
@@ -256,6 +270,7 @@ export class CodexWatchMonitor {
 
   async sweep() {
     const work: Promise<void>[] = [];
+    this.phone?.retire();
     if (this.queue) work.push(this.queue.refresh().catch(() => {}));
     for (const [id, p] of this.released) {
       if (this.now() >= p.until || !p.source.valid() || !p.binding.current()) this.released.delete(id);
@@ -273,6 +288,7 @@ export class CodexWatchMonitor {
 
   dispose() {
     this.stopped = true;
+    this.phone?.dispose();
     this.queue?.clear();
     clearInterval(this.timer);
     this.entries.clear();

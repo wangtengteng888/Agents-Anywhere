@@ -50,17 +50,29 @@ export function matchesIdle(view: Snapshot, thread: string, cwd: string, turn: s
 // Use the already installed desktop bridge only for an explicit send. No background relay polling.
 export async function ownerIdle(p: Target, turn:string) {
   if (p.origin.kind!=="desktop") return false;
+  return desktopIdle(p.thread,p.cwd,turn,p.origin.accountTag);
+}
+
+export async function desktopAccountTag(thread:string) {
+  const {readBridgeAccounts,requireBridgeAccounts}=await import("@minhspark/codex-mcp-bridge/src/bridge-account-context.mjs");
+  const accounts=requireBridgeAccounts({codex:readBridgeAccounts({identity:{codex:"current"}}).codex},{providers:["codex"]});
+  return createHash("sha256").update(JSON.stringify([thread,accounts.codex])).digest("hex");
+}
+
+export async function desktopIdle(thread:string,cwd:string,turn:string,accountTag:string) {
   try {
     const {NativeDesktopRelay,accountRelaySocketPath}=await import("@minhspark/codex-mcp-bridge/src/native-relay.mjs");
     const {readBridgeAccounts,requireBridgeAccounts,assertAccountIdentity}=await import("@minhspark/codex-mcp-bridge/src/bridge-account-context.mjs");
-    const accountContext=requireBridgeAccounts({codex:readBridgeAccounts().codex},{providers:["codex"]});
-    const tag=createHash("sha256").update(JSON.stringify([p.thread,accountContext.codex])).digest("hex");
-    if (tag!==p.origin.accountTag) return false;
+    const accountContext=requireBridgeAccounts({codex:readBridgeAccounts({identity:{codex:"current"}}).codex},{providers:["codex"]});
+    const tag=createHash("sha256").update(JSON.stringify([thread,accountContext.codex])).digest("hex");
+    if (tag!==accountTag) return false;
     const relay=new NativeDesktopRelay({accountSocketPath:accountRelaySocketPath()});
     const {result}=await relay.requestDesktop("read_thread",{
-      threadId:p.thread,hostId:"local",turnLimit:1,includeOutputs:false,maxOutputCharsPerItem:1
+      threadId:thread,hostId:"local",turnLimit:1,includeOutputs:false,maxOutputCharsPerItem:1
     },{accountContext,timeoutMs:3000,beforeSend:()=>assertAccountIdentity(accountContext)});
     assertAccountIdentity(accountContext);
-    return matchesIdle(result,p.thread,p.cwd,turn);
+    if(typeof result?.thread?.cwd==="string")
+      result.thread.cwd=result.thread.cwd.replace(/^\\\\\?\\(?=[a-z]:\\)/i,"");
+    return matchesIdle(result,thread,cwd,turn);
   } catch { return false; }
 }

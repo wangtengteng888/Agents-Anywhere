@@ -1,4 +1,4 @@
-// Build for x64. The parent and the child are pinned separately by the lab operator.
+// Return process identity for a single Codex writer lock. The caller verifies the Store paths.
 // No handle duplication, lock acquisition, message contents or process changes.
 using System;
 using System.Diagnostics;
@@ -75,8 +75,49 @@ class QueueOwner {
         }
     }
 
+    static bool Discover(string file) {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(file,
+            @"(?i)\\thread-writer-locks\\[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\.lock\z")) return false;
+        int id = 0;
+        using (var h = CreateFileW(file, 128, 7, IntPtr.Zero, 3, 0, IntPtr.Zero))
+        using (var self = Process.GetCurrentProcess()) {
+            var buf = new byte[4096];
+            if (h.IsInvalid || NtQueryInformationFile(h,new IntPtr[2],buf,buf.Length,47)!=0) return false;
+            int count=BitConverter.ToInt32(buf,0);
+            if (count<1 || count>2) return false;
+            for (int i=1;i<=count;i++) {
+                int candidate=checked((int)BitConverter.ToInt64(buf,8*i));
+                if (candidate==self.Id) continue;
+                if (id!=0) return false;
+                id=candidate;
+            }
+        }
+        long prev=long.MaxValue;
+        for(int i=0;i<4 && id>0;i++) {
+            using (var p=OpenProcess(0x1000,false,id)) {
+                if (p.IsInvalid || (i==0 && !SoleHolder(file,id))) return false;
+                Console.WriteLine(id);
+                long started=Describe(p);
+                if (started>prev) return false;
+                prev=started;
+                string name=Process.GetProcessById(id).ProcessName;
+                if (i>=1 && (name.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("Codex",StringComparison.OrdinalIgnoreCase))) return true;
+                var basic=new IntPtr[6];
+                int size;
+                if (NtQueryInformationProcess(p,0,basic,48,out size)!=0 || size!=48) return false;
+                id=basic[5].ToInt32();
+            }
+        }
+        return false;
+    }
+
     static int Main(string[] args) {
         try {
+            if (IntPtr.Size==8 && args.Length==2 && args[0]=="--discover") {
+                Console.OutputEncoding=new UTF8Encoding(false);
+                return Discover(args[1]) ? 0 : 4;
+            }
             if (IntPtr.Size!=8 || (args.Length!=3 && args.Length!=5)) return 2;
             Console.OutputEncoding=new UTF8Encoding(false);
             return Verify(args,1,long.MaxValue) ? 0 : 4;

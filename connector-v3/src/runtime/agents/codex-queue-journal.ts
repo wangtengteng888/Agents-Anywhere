@@ -34,6 +34,8 @@ export class QueueJournal {
 
   private receiptKey(id: string) { return this.key + ":" + digest(id); }
 
+  hasReceipt(id:string) { return this.read(this.receiptKey(id))!==null; }
+
   lookup(id: string, fingerprint: string) {
     const found = this.read(this.receiptKey(id));
     if (!found) return;

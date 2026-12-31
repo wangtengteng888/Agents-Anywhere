@@ -6,6 +6,7 @@ import { CodexAdapter, type CodexAdapterOptions } from "@anywhere-labs/aap-adapt
 import { AapError } from "@anywhere-labs/aap";
 
 type Rpc = NonNullable<CodexAdapterOptions["rpc"]>;
+const plainCwd=(cwd:string)=>cwd.replace(/^\\\\\?\\(?=[a-z]:\\)/i,"");
 type Permit = { id: string; used: boolean; queue?: true };
 type Base = CodexAdapter;
 export type HandoffLab = {
@@ -14,6 +15,8 @@ export type HandoffLab = {
   simulatePresence?: boolean;
   persistentOnly?: boolean;
   queueOnlyThread?: string;
+  observePage?: (thread:string, data:unknown)=>void;
+  phoneGuard?: (thread: string) => boolean;
   queueHome?: string;
   queueExecutable?: string;
   activity?: (id: string) => void;
@@ -21,7 +24,7 @@ export type HandoffLab = {
   safe: (id: string) => boolean;
 };
 
-function gate(raw: Rpc, intent: AsyncLocalStorage<Permit>, queueOnly?: string): Rpc {
+function gate(raw: Rpc, intent: AsyncLocalStorage<Permit>, queueOnly?: string, guard?: HandoffLab["phoneGuard"], observe?:HandoffLab["observePage"]): Rpc {
   const reads = new Set(["thread/read", "thread/queue/list", "thread/turns/list",
     "thread/backgroundTerminals/list", "thread/goal/get", "thread/attachment/list"]);
   return {
@@ -31,19 +34,27 @@ function gate(raw: Rpc, intent: AsyncLocalStorage<Permit>, queueOnly?: string): 
     setServerRequestHandler: cb => raw.setServerRequestHandler(cb),
     close: () => raw.close(),
     notify: (m, p) => raw.notify(m, p),
-    request(method, params, options) {
+    request<T=unknown>(method:string,params?:unknown,options?:Parameters<Rpc["request"]>[2]):Promise<T> {
       const tid = (params as { threadId?: string })?.threadId;
-      if (queueOnly && tid === queueOnly && !reads.has(method)) {
+      if (tid && (tid === queueOnly || guard?.(tid)) && !reads.has(method)) {
         const grant = intent.getStore();
         if (method !== "thread/queue/add" || grant?.queue !== true || grant.id !== tid || grant.used)
           return Promise.reject(new AapError("busy", "Desktop queue only"));
         grant.used = true;
       }
-      if (!queueOnly && method === "thread/resume") {
+      if (!queueOnly && !guard && method === "thread/resume") {
         const pass = intent.getStore();
         if (!pass || pass.used || pass.id !== (params as { threadId?: string })?.threadId)
           return Promise.reject(new AapError("busy", "Explicit takeover required"));
         pass.used = true;
+      }
+      const page=params as {cursor?:unknown;sortDirection?:string;itemsView?:string};
+      if(observe && tid && method==="thread/turns/list" && !page.cursor &&
+          page.sortDirection==="desc" && page.itemsView==="full") {
+        return raw.request<T>(method,params,options).then(value=>{
+          observe(tid,(value as {data?:unknown})?.data);
+          return value;
+        });
       }
       return raw.request(method, params, options);
     },
@@ -61,8 +72,8 @@ export class LabHandoff extends CodexAdapter {
   private constructor(options: CodexAdapterOptions, private readonly lab: HandoffLab,
     private readonly permit: AsyncLocalStorage<Permit>, raw: Rpc) {
     // Children and the parent must receive the same gate from the first instruction.
-    super({ ...options, rpc: gate(raw, permit, lab.queueOnlyThread) });
-    if (lab.queueOnlyThread && !lab.rpc)
+    super({ ...options, rpc: gate(raw, permit, lab.queueOnlyThread, lab.phoneGuard, lab.observePage) });
+    if ((lab.queueOnlyThread || lab.phoneGuard) && !lab.rpc)
       this.ownedProcess = (raw as Rpc & {child?: ChildProcess}).child;
   }
 
@@ -105,6 +116,7 @@ export class LabHandoff extends CodexAdapter {
 
   // Poll, snapshot and rewatch may read history but may never recover a writer.
   private stock(id: string) {
+    if (this.lab.phoneGuard) return !this.lab.phoneGuard(id);
     return !!this.lab.queueOnlyThread && this.lab.queueOnlyThread !== id;
   }
 
@@ -293,7 +305,23 @@ export class LabHandoff extends CodexAdapter {
     });
   }
 
-  // Queue-only lab path. No ensureResumed, turn/start or queue/start.
+  // This route is offered only for an unloaded reader. The host verifies the actual lock holder.
+  async phoneContext(id: string) {
+    const s = this.stateByThread(id);
+    if (!this.lab.phoneGuard || !s || s.resumed || s.resuming ||
+        !s.exists || s.providerUnavailable || s.threadId !== id || this.rpc.isClosed) return;
+    const {thread} = await this.rpc.request<{thread:{id:string; cwd:string; path?:string;
+      parentThreadId?:string|null; forkedFromId?:string|null; source:unknown; ephemeral:boolean}}>(
+      "thread/read",{threadId:id});
+    if (this.stateByThread(id)!==s || s.resumed || s.resuming ||
+        thread.id!==id || thread.source!=="vscode" || thread.ephemeral!==false ||
+        thread.parentThreadId!==null || thread.forkedFromId!==null || !thread.path ||
+        !path.isAbsolute(thread.cwd) || path.relative(plainCwd(thread.cwd),plainCwd(s.cwd))!=="") return;
+    return {cwd:thread.cwd, rollout:thread.path, command:this.options.codexExecutable,
+      args:this.options.codexArgs, home:this.options.env?.CODEX_HOME};
+  }
+
+  // Read only. No ensureResumed, turn/start or queue/start.
   async inspectDesktop(id: string, cwd: string, pendingId?: string) {
     const st = this.stateByThread(id);
     if (!st || st.threadId !== id || !st.exists || st.resumed || st.providerUnavailable ||
@@ -305,7 +333,7 @@ export class LabHandoff extends CodexAdapter {
       parentThreadId?: string | null; forkedFromId?: string | null;
     } }>("thread/read", { threadId: id });
     if (t.id !== id || t.ephemeral !== false || !path.isAbsolute(cwd) || !path.isAbsolute(t.cwd) ||
-        path.relative(cwd, t.cwd) !== "" || t.parentThreadId !== null ||
+        path.relative(plainCwd(cwd), plainCwd(t.cwd)) !== "" || t.parentThreadId !== null ||
         t.forkedFromId !== null || t.source !== "vscode") return;
     const page = await this.rpc.request<{data: unknown[]; nextCursor: string | null}>(
       "thread/queue/list", { threadId: id });
@@ -337,7 +365,7 @@ export class LabHandoff extends CodexAdapter {
     const st = this.stateByThread(id);
     if (!st || st.threadId !== id || st.resumed || this.handoffStatus(id) !== "read_only")
       throw new AapError("busy", "桌面状态改变");
-    if (this.lab.queueOnlyThread !== id) throw new AapError("busy", "Queue route unavailable");
+    if (this.lab.queueOnlyThread !== id && !this.lab.phoneGuard?.(id)) throw new AapError("busy", "Queue route unavailable");
     const result = await this.permit.run({ id, queue: true, used: false },
       () => st.features.add(id, [{ type: "text", text, text_elements: [] }], clientId));
     return result.queue_id;
@@ -348,7 +376,7 @@ export class LabHandoff extends CodexAdapter {
     if (!st || st.resumed) return false;
     if (st.syncing) await st.syncing;
     if (this.stateByThread(id) !== st || st.resumed) return false;
-    if (this.lab.queueOnlyThread === id) {
+    if (this.lab.queueOnlyThread === id || this.lab.phoneGuard?.(id)) {
       // The desktop owns this thread. Its dequeue may never notify our reader.
       // Refresh AAP metadata too, without issuing any queue mutation.
       await st.features.refreshQueue(id);

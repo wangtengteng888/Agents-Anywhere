@@ -49,7 +49,7 @@ function load(file: string | Buffer, sha: string): Pin {
 }
 
 // Read a bounded tail of the pinned rollout. A partial last record or unknown event is a veto.
-async function complete(file: string, turn: string) {
+export async function complete(file: string, turn: string) {
   const f = await open(file, "r");
   try {
     const {size} = await f.stat();

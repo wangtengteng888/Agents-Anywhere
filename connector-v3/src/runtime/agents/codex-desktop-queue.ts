@@ -44,6 +44,7 @@ export class DesktopQueue {
   private pendingRefresh?: Promise<void>;
   private draining=false;
   private readonly dirty=new WeakSet<LabHandoff>();
+  get submitting() { return !!this.inflight; }
   beginDrain() {
     const changed=!this.draining;
     this.draining=true;

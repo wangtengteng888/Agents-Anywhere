@@ -41,7 +41,7 @@ const result=await build({
   })
  }}],
  metafile:true,minifyWhitespace:true,
- stdin:{contents:"export * from './cli.js';export {ConnectorHost} from './host/connector-host.js';export {ownerIdle} from './host/windows-owner-status.js';",resolveDir:resolve(conn,'dist/src'),loader:'js'},outfile:bundle,bundle:true,platform:'node',format:'esm',
+ stdin:{contents:"export * from './cli.js';export {ConnectorHost} from './host/connector-host.js';export {ownerIdle} from './host/windows-owner-status.js';export {windowsPhoneResolver} from './host/windows-phone-queue.js';",resolveDir:resolve(conn,'dist/src'),loader:'js'},outfile:bundle,bundle:true,platform:'node',format:'esm',
  target:'node22',legalComments:'none',
  banner:{js:'import { createRequire as __aaBundleCreateRequire } from "node:module";\nconst require = __aaBundleCreateRequire(import.meta.url);'},
  external:['@lydell/node-pty','@lydell/node-pty-*','@anthropic-ai/claude-agent-sdk','@anthropic-ai/claude-agent-sdk-*','meshcall-router-*']
@@ -56,7 +56,7 @@ writeFileSync(out+'/package.json',JSON.stringify({private:true,type:'module',ver
 const pin=desk+'/src/main/queue-recovery.ts'
 let code=read(pin)
 assert(code.includes(hash(out+'/desktop-entry.mjs')) && code.includes(hash(out+'/dist/src/native/win32-x64/bridge-native.exe')))
-for(const [prefix,file] of [['const BUNDLE = "',bundle],['dist,"QueueOwner.exe"),"',helper]]){
+for(const [prefix,file] of [['const BUNDLE = "',bundle],['const OWNER_HASH = "',helper]]){
  const i=code.indexOf(prefix)+prefix.length
  assert(i>=prefix.length && /^[0-9a-f]{64}$/.test(code.slice(i,i+64)))
  code=code.slice(0,i)+hash(file)+code.slice(i+64)
@@ -81,4 +81,4 @@ for(const file of readdirSync(app,{recursive:true})){
 }
 assert.equal(Object.keys(manifest).length,151)
 writeFileSync(work+'/manifest.json',JSON.stringify(manifest,null,2))
-console.log('AA37 Windows x64',hash(bundle),hash(archive),Object.keys(manifest).length)
+console.log('AA43 Windows x64',hash(bundle),hash(archive),Object.keys(manifest).length)

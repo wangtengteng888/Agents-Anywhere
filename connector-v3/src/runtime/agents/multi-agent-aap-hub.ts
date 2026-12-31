@@ -61,7 +61,7 @@ import {
 } from "@anywhere-labs/aap";
 
 import { LocalQuestionView } from "./local-question-view.js";
-import { ownerView, sidebarSessions } from "./codex-sidebar.js";
+import { hasNewDesktopThread, ownerView, sidebarSessions } from "./codex-sidebar.js";
 import { canLoadModels, loadChoice, modelDraft, modelOptions, parseLoad, rejectLoadField } from "./model-loader.js";
 import { getCurrentCaller, type CallerIdentity, type CallerRole } from "../../common/caller.js";
 import { TtlIdempotencyCache } from "../../common/idempotency-cache.js";
@@ -444,7 +444,7 @@ export class MultiAgentAapHub implements AapHandler {
     return ownerView(caller) ? this.questionView.summary(s) : s;
   }
   private readonly monitor?: CodexWatchMonitor;
-  beginQueueDrain() { return this.monitor?.queue?.beginDrain() ?? true; }
+  beginQueueDrain() { return this.monitor?.phone?.beginDrain() ?? this.monitor?.queue?.beginDrain() ?? true; }
   private readonly runtimes = new Map<string, AgentRuntime>();
   private readonly agentsBus = new Bus<AgentsWatchEvent>();
   private readonly sessionsBus = new Bus<SessionsBusEvent>();
@@ -515,7 +515,9 @@ export class MultiAgentAapHub implements AapHandler {
         this.effectiveAutoTitle(agentId) === true && this.stateDb.canAutoTitleSession(this.composite(agentId, childId)),
       ...(this.handoff || options.codexWatchTrial?.mode === "release" ? { codexHandoffLab: {
         persistentOnly: !!this.monitor,
-        queueOnlyThread: options.codexWatchTrial?.desktopQueue?.thread ?? options.codexWatchTrial?.quarantinedThread,
+        observePage:(id:string,data:unknown)=>this.questionView.observePage("codex:"+id,data),
+        phoneGuard: this.monitor?.phone ? (id:string)=>this.monitor?.protectedId==="codex:"+id : undefined,
+        queueOnlyThread: this.monitor?.phone ? undefined : options.codexWatchTrial?.desktopQueue?.thread ?? options.codexWatchTrial?.quarantinedThread,
         queueHome: options.codexWatchTrial?.desktopQueue?.home,
         queueExecutable: options.codexWatchTrial?.desktopQueue?.executable,
         activity: (id: string) => this.monitor?.activity(this.composite("codex", id)),
@@ -1309,12 +1311,26 @@ export class MultiAgentAapHub implements AapHandler {
     return true;
   }
 
+  private codexSidebars=0;
+  private desktopChanged(rt:AgentRuntime) {
+    return rt.id==="codex" && !rt.refreshing && rt.process.status==="running" &&
+      this.now()-rt.lastRefreshAt>=Math.max(3100,this.refreshDebounceMs) &&
+      hasNewDesktopThread(this.stateDb,this.effectiveAgentEnv("codex"));
+  }
+
+  private async checkSidebar(agent?:string) {
+    if((agent && agent!=="codex") || this.sleeping || this.disposed || !ownerView(this.resolveCaller()))return;
+    const rt=this.runtimes.get("codex");
+    if(rt && this.desktopChanged(rt))await this.refreshRuntime(rt,{force:true}).catch(noop);
+  }
+
   /** Refresh the session lists of RUNNING agents that are due. Never wakes anything. */
   refreshTick(): void {
     if (this.sleeping || this.disposed) return;
     for (const rt of this.runtimes.values()) {
       if (rt.process.status !== "running") continue;
-      if (this.now() - rt.lastRefreshAt < this.refreshIntervalMs) continue;
+      if (this.now() - rt.lastRefreshAt < this.refreshIntervalMs &&
+          !(this.codexSidebars>0 && this.desktopChanged(rt))) continue;
       void this.refreshRuntime(rt, { force: true }).catch((err) => this.log("warn", "periodic refresh failed", { agent_id: rt.id, error: errMessage(err) }));
     }
   }
@@ -2047,7 +2063,7 @@ export class MultiAgentAapHub implements AapHandler {
     const actor = this.resolveSessionActor(composite);
     const lastInterruptedAt = this.lastInterruptedAtBySession.get(composite);
     const trial = (this.handoff || this.monitor) && agentId === "codex" ? this.runtimes.get(agentId)?.process.handler : null;
-    const writer = trial instanceof LabHandoff && (!this.monitor?.protectedId || this.monitor.protectedId === composite)
+    const writer = trial instanceof LabHandoff && ((!this.monitor?.phone && !this.monitor?.protectedId) || this.monitor?.protectedId === composite)
       ? trial.handoffStatus(s.id) : undefined;
     const { "aa/codex_handoff": _trial, "aa/codex_writer": _writer, ...ext } = s.ext ?? {};
     const pendingInteractions = this.interactionWatcher.getPending(composite);
@@ -2775,6 +2791,7 @@ export class MultiAgentAapHub implements AapHandler {
     _ctx: CallOptions,
   ): Promise<{ sessions: Session[]; next_cursor?: string }> {
     this.touch();
+    if(!params.cursor)await this.checkSidebar(params.agent);
     const all = this.listViews(params);
     const offset = params.cursor ? Math.max(0, Number.parseInt(params.cursor, 10) || 0) : 0;
     const limit = params.limit && params.limit > 0 ? params.limit : undefined;
@@ -2790,6 +2807,8 @@ export class MultiAgentAapHub implements AapHandler {
     ctx: CallOptions,
   ): AsyncIterable<SessionsWatchEvent> {
     const passive = !this.touch();
+    const codexSidebar=(!params.agent || params.agent==="codex") && ownerView(this.resolveCaller());
+    if(codexSidebar)await this.checkSidebar(params.agent);
     const cwd = params.cwd ? canonicalizePath(params.cwd) : undefined;
     const queue = new CoalescingWatchQueue<SessionsWatchEvent>({
       maxBufferedFrames: this.watchMaxBufferedFrames,
@@ -2806,6 +2825,7 @@ export class MultiAgentAapHub implements AapHandler {
     });
     queue.observeAbort(ctx.signal);
     if (!passive) this.activeWatchers++;
+    if(codexSidebar)this.codexSidebars++;
     try {
       const initial = this.listViews(params);
       for (const s of initial) {
@@ -2814,10 +2834,10 @@ export class MultiAgentAapHub implements AapHandler {
         }
       }
       queue.push({ type: "sessions_snapshot", sessions: initial });
-      const route = this.monitor?.queue, caller = this.resolveCaller();
+      const caller = this.resolveCaller();
       const membership=new Set<string>();
       for await (const ev of queue) {
-        const present=(s:Session)=>this.display(route?.decorate(s,caller) ?? s,caller);
+        const present=(s:Session)=>this.display(this.monitor?.queue?.decorate(s,caller) ?? s,caller);
         if (ev.type === "session_upsert") {
           const s=this.sidebar([ev.session],params.summary_only)[0]!;
           if(!cwd || (s.cwd && canonicalizePath(s.cwd)===cwd)){
@@ -2841,6 +2861,7 @@ export class MultiAgentAapHub implements AapHandler {
     } finally {
       unsubscribe();
       queue.abort();
+      if(codexSidebar)this.codexSidebars--;
       if (!passive) {
         this.activeWatchers--;
         this.lastActivityAt = this.now();
@@ -3381,9 +3402,9 @@ export class MultiAgentAapHub implements AapHandler {
     const watch = this.monitor?.watch(params.session_id, this.resolveCaller(), ctx.signal);
     let failed = false;
     try {
-      const queue = this.monitor?.queue;
       const caller = this.resolveCaller();
       for await (const raw of this.watchSessionBody(params, ctx, watch)) {
+          const queue = this.monitor?.queue;
           const event=ownerView(caller) ? this.questionView.event(params.session_id,raw) : raw;
           if (queue?.id === params.session_id && event.type === "snapshot") {
             await queue.refresh(true, event.snapshot.turns.at(-1));
@@ -3534,7 +3555,7 @@ export class MultiAgentAapHub implements AapHandler {
         if (readyEv) {
           if (!coalescer.hasPending) clearFlushTimer();
           if (watch && readyEv.type === "snapshot") {
-            watch.snapshot(handler instanceof LabHandoff ? {
+            await watch.snapshot(handler instanceof LabHandoff ? {
               adapter: handler,
               changed: () => this.notifySessionMetaChanged(composite),
               current: () => !this.disposed && !this.sleeping && rt.process.handler === handler &&
@@ -3693,6 +3714,8 @@ export class MultiAgentAapHub implements AapHandler {
     if (queue?.id === params.session_id) return queue.send(params, this.resolveCaller(), ctx.signal);
     if (this.monitor?.protectedId === params.session_id)
       throw new AapError("busy", "上次排队结果待核实，当前对话只读");
+    if (this.monitor?.phone?.previouslyQueued(params.session_id,params.client_msg_id))
+      throw new AapError("busy","这条消息已提交过。请先核对原对话，勿重复发送。");
     const dedupKey = params.client_msg_id.trim();
     const execute = (): Promise<SendResult> =>
       this.scoped(params.session_id, async (handler, childId, rt) => {

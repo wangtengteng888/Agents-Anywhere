@@ -23,6 +23,26 @@ function drivePath(value:unknown) {
   if(dir!==path.parse(dir).root)return dir;
 }
 
+// Only use Codex metadata as an invalidation signal. Actual list entries always
+// come from the running adapter and follow AA visibility and dismissal rules.
+export function hasNewDesktopThread(state:StateDb, env:NodeJS.ProcessEnv) {
+  if(process.platform!=="win32")return false;
+  const home=drivePath(env.CODEX_HOME?.trim()||path.join(os.homedir(),".codex"));
+  if(!home)return false;
+  let db:DatabaseSync|undefined;
+  try{
+    const file=path.join(home,"state_5.sqlite");
+    if(!lstatSync(file).isFile())return false;
+    db=new DatabaseSync(file,{readOnly:true});
+    db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=35");
+    const rows=db.prepare("SELECT id FROM threads WHERE source='vscode' AND archived=0 "+
+      "ORDER BY created_at DESC LIMIT 8").all();
+    return rows.some(({id})=>typeof id==="string" && /^[a-f0-9-]{36}$/.test(id) &&
+      !state.getSessionMetaByNative("codex",id) && !state.isSessionDismissed("codex:"+id));
+  }catch{return false;}
+  finally{db?.close();}
+}
+
 // Return copies for owner sidebar RPCs only. Never write a cwd back to the hub,
 // change a command target or infer that siblings belong to the same project.
 export function sidebarSessions(rows:Session[], state:StateDb, env:NodeJS.ProcessEnv):Session[] {

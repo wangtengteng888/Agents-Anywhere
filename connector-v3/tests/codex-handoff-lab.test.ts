@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { CodexAdapterOptions } from "@anywhere-labs/aap-adapter-codex";
 import { LabHandoff } from "../src/runtime/agents/codex-handoff-lab.js";
 
-async function setup(persistentOnly = false, queueOnlyThread?: string) {
+async function setup(persistentOnly = false, queueOnlyThread?: string, phoneGuard?:(id:string)=>boolean) {
   const calls: string[] = [];
   const overrides = new Map<string, unknown>();
   const rpc: NonNullable<CodexAdapterOptions["rpc"]> = {
@@ -21,7 +21,7 @@ async function setup(persistentOnly = false, queueOnlyThread?: string) {
     },
   };
   let now = 0;
-  const adapter = await LabHandoff.open({}, { rpc, persistentOnly, queueOnlyThread, safe: () => true, now: () => now });
+  const adapter = await LabHandoff.open({}, { rpc, persistentOnly, queueOnlyThread, phoneGuard, safe: () => true, now: () => now });
   const state = { exists: true, resumed: true, id: "a", threadId: "a", compacting: false, startingTurn: undefined };
   // Only replace the synthetic state and engine; exercise the real gate and preflight.
   const data = Object.assign(adapter, {
@@ -68,6 +68,29 @@ test("AA23 cross-process completion updates the phone queue without deleting pen
   assert.deepEqual(queued,[]);
   assert.equal(calls.filter(x=>x==="thread/queue/add").length,1);
   assert.ok(!calls.some(x=>["thread/queue/delete","thread/resume","turn/start"].includes(x)));
+  await adapter.close();
+});
+
+test("dynamic queue permit never resumes a protected thread and leaves other sessions untouched",async()=>{
+  let guarded="a";
+  const {adapter,fixture,state,overrides,calls}=await setup(true,undefined,id=>id===guarded);
+  const native=new URL("./native-features.js",import.meta.resolve("@anywhere-labs/aap-adapter-codex"));
+  const {Features}=await import(native.href);
+  const features=new Features(fixture.rpc,{getQueued:()=>[],setQueued:()=>{}},"a");
+  Object.assign(state,{resumed:false,features,cwd:process.cwd()});
+  overrides.set("thread/read",{thread:{id:"a",source:"vscode",cwd:process.cwd(),ephemeral:false,
+    parentThreadId:null,forkedFromId:null,path:"local"}});
+  assert.equal((await adapter.phoneContext("a"))?.rollout,"local");
+  for(const method of ["thread/resume","turn/start","thread/queue/add","thread/queue/start"])
+    await assert.rejects(fixture.rpc.request(method,{threadId:"a"}),/Desktop queue only/);
+  const input=[{type:"text",text:"test",text_elements:[]}];
+  overrides.set("thread/queue/add",{queuedSubmission:{id:"q",clientUserMessageId:"c",input}});
+  await adapter.queueText("a","test","c");
+  guarded="b";
+  await assert.rejects(adapter.queueText("a","test","d"));
+  overrides.set("thread/resume",{});
+  await fixture.rpc.request("thread/resume",{threadId:"a"});
+  assert.deepEqual(calls,["thread/read","thread/queue/add","thread/queue/list","thread/resume"]);
   await adapter.close();
 });
 
